@@ -4,7 +4,7 @@ const Store = (() => {
   const KEY = 'caddie:docs:v1';
   let docs = {};
   try { docs = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { docs = {}; }
-  const subs = new Set();
+  const subs = new Set(), mergers = {};
   let sb = null, user = null, syncing = false, status = 'local';
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(docs)); } catch {} };
@@ -50,7 +50,12 @@ const Store = (() => {
       const { data: rows, error } = await sb.from('golf_docs').select('path,data,deleted,updated_at');
       if (error) throw error;
       for (const r of rows) {
-        const l = docs[r.path];
+        const l = docs[r.path], m = mergers[r.path.split('/')[0]];
+        if (m && l && !l.deleted && !r.deleted && r.data && l.data) {
+          const data = m(l.data, r.data), dirty = JSON.stringify(data) !== JSON.stringify(r.data);
+          docs[r.path] = dirty ? { data, updatedAt: new Date().toISOString(), dirty } : { data: r.data, updatedAt: r.updated_at, dirty: false };
+          continue;
+        }
         if (!l || (!l.dirty && l.updatedAt !== r.updated_at) || (l.dirty && r.updated_at > l.updatedAt)) {
           docs[r.path] = { data: r.data, deleted: r.deleted, updatedAt: r.updated_at, dirty: false };
         }
@@ -80,6 +85,7 @@ const Store = (() => {
 
   return {
     get, put, list, remove, init, sync, signIn, verify, signOut,
+    merge: (prefix, fn) => { mergers[prefix] = fn; },
     on: f => (subs.add(f), () => subs.delete(f)),
     get status() { return status; }, get user() { return user; }, get configured() { return !!sb; },
   };
