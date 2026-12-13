@@ -1,5 +1,7 @@
 import json, math
-raw = json.load(open('/home/user/work/raw/osm.json'))
+import os
+ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+raw = json.load(open(os.path.join(ROOT,'data','osm_extract.json')))
 R=6371000
 def xy(p,o):  # local metres
     return ((p[1]-o[1])*math.cos(math.radians(o[0]))*math.pi/180*R, (p[0]-o[0])*math.pi/180*R)
@@ -55,7 +57,17 @@ cards = {
     dict(id='white',name='White',color='#f2f2f2',cr=68.3,slope=120,si=[17,1,13,15,7,9,3,11,5,16,10,6,12,4,18,2,8,14],m=[428,339,292,131,322,171,320,322,453,288,139,431,127,287,285,329,162,426]),
     dict(id='red',name='Red',color='#d33',cr=65.5,slope=113,si=[17,3,7,15,1,11,5,13,9,18,12,4,16,6,14,2,10,8],m=[408,294,257,121,282,136,300,294,431,270,123,401,109,264,238,264,152,368]),
    ]),
+  'royalwellington': dict(name='Royal Wellington Golf Club (Heretaunga)', short='Royal Wellington', region='Heretaunga, Upper Hutt', source='royalwellington.com/course + slope PDFs (eff. 25 Mar 2025)',
+   par=[4,5,3,5,4,4,4,3,4,5,3,4,4,4,4,3,4,5],
+   tees=[
+    dict(id='black',name='Black',color='#1b1b1b',cr=75.2,slope=138,m=[369,553,193,499,443,367,360,157,396,512,185,376,377,300,477,215,325,497]),
+    dict(id='blue',name='Blue',color='#1f5fbf',cr=72.5,slope=132,m=[346,524,167,468,372,362,355,153,391,460,179,356,371,299,404,179,322,464]),
+    dict(id='white',name='White',color='#f2f2f2',cr=70.5,slope=131,m=[346,452,155,458,347,335,324,130,359,436,155,342,353,275,381,155,299,457]),
+    dict(id='green',name='Green',color='#2e9e4f',cr=67.3,slope=117,m=[369,553,119,410,305,315,277,108,326,392,118,318,311,241,346,115,240,427]),
+   ]),
 }
+RW_SI=[13,5,17,3,1,9,11,15,7,12,10,2,6,18,4,14,16,8]
+for t in cards['royalwellington']['tees']: t['si']=RW_SI
 
 out={}
 for cid,c in cards.items():
@@ -85,5 +97,11 @@ for cid,c in cards.items():
     out[cid]=dict(id=cid,**{k:c[k] for k in ['name','short','region','source']},
         tees=[dict(t, par=t.get('par',c['par'])) for t in c['tees']],
         holes=hl, features=feats)
-json.dump(out,open('/home/user/work/courses.json','w'),separators=(',',':'))
-import os;print(os.path.getsize('/home/user/work/courses.json'))
+# manual fixes
+h=out['mangawhai']['holes'][10]; a,b=h['line'][-1],h['line'][-2]; L=dist(a,b); t=163/L
+h['tee']=[round(a[0]+(b[0]-a[0])*t,6),round(a[1]+(b[1]-a[1])*t,6)]; h['line']=[h['tee'],a]
+h['flags']=['Tee position estimated (OSM still shows an older par-4 routing); green from OSM']
+out['helensville']['holes'][5]['flags']=[]
+for h in out['royalwellington']['holes']: h['flags']=[]  # OSM lines start at ~White tees; longer tees are projected back in the app
+json.dump(out,open(os.path.join(ROOT,'docs','courses.json'),'w'),separators=(',',':'))
+print(os.path.getsize(os.path.join(ROOT,'docs','courses.json')))

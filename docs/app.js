@@ -138,7 +138,8 @@ function renderHole(roundId, n) {
 function teePoint(hole, teeM) {
   const L = hole.line; let total = 0; const seg = [];
   for (let i = 0; i < L.length - 1; i++) { const d = dist(L[i], L[i + 1]); seg.push(d); total += d; }
-  let skip = Math.max(0, Math.min(total - 60, total - teeM));
+  let skip = Math.min(total - 60, total - teeM);
+  if (skip < 0) { const t = skip / seg[0]; return [L[0][0] + (L[1][0] - L[0][0]) * t, L[0][1] + (L[1][1] - L[0][1]) * t]; }
   for (let i = 0; i < seg.length; i++) {
     if (skip <= seg[i]) { const t = skip / seg[i]; return [L[i][0] + (L[i + 1][0] - L[i][0]) * t, L[i][1] + (L[i + 1][1] - L[i][1]) * t]; }
     skip -= seg[i];
@@ -153,7 +154,7 @@ function drawHole() {
   const near = me && dist(me, g.middle) < 1200;
   const teeP = teePoint(hole, cur.tee.m[cur.n - 1]);
   const from = near ? me : teeP;
-  const keyPts = [...hole.line, ...g.poly].map(fwd);
+  const keyPts = [...hole.line, ...g.poly, teeP].map(fwd);
   const xs = keyPts.map(p => p[0]), ys = keyPts.map(p => p[1]);
   const len = Math.max(...ys.map(Math.abs)), half = Math.max(45, Math.max(...xs.map(Math.abs)) + 25);
   const W = map.clientWidth || 360, H = map.clientHeight || 500;
