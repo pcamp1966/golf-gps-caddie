@@ -13,6 +13,23 @@ const DEFAULT_BAG = [
 
 const profile = () => Store.get('profile') || { units: 'm', handicap: null, bag: DEFAULT_BAG, teeByCourse: {} };
 const setProfile = p => Store.put('profile', p);
+// Profile fields carry their own edit times so two devices merge field by field instead of
+// one whole profile overwriting the other. A default (never edited) bag always loses.
+const PROFILE_FIELDS = ['units', 'handicap', 'bag'];
+const isDefaultBag = bag => JSON.stringify(bag) === JSON.stringify(DEFAULT_BAG);
+Store.merge('profile', (local, remote) => {
+  const out = { ...remote, _t: { ...(remote._t || {}) } };
+  for (const f of PROFILE_FIELDS) {
+    let tl = local._t?.[f] || 0, tr = remote._t?.[f] || 0;
+    if (f === 'bag') { if (!local.bag || isDefaultBag(local.bag)) tl = -1; if (!remote.bag || isDefaultBag(remote.bag)) tr = -1; }
+    if (f === 'handicap') { if (local.handicap == null) tl = -1; if (remote.handicap == null) tr = -1; }
+    if (tl > tr) { out[f] = local[f]; out._t[f] = local._t?.[f] || Date.now(); }
+  }
+  return out;
+});
+// Course and tee picks are per device and stay out of the synced profile.
+const picks = () => { try { const v = JSON.parse(localStorage.getItem('caddie:picks') || 'null'); if (v) return v; } catch {} const p = profile(); return { course: p.lastCourse, tee: p.teeByCourse || {} }; };
+const setPicks = v => localStorage.setItem('caddie:picks', JSON.stringify({ ...picks(), ...v }));
 
 // ---------- geometry ----------
 const dist = (a, b) => {
@@ -91,8 +108,8 @@ function renderHome() {
   $('#title').textContent = 'Caddie';
   const p = profile();
   const ids = Object.keys(COURSES);
-  const cid = COURSES[p.lastCourse] ? p.lastCourse : ids[0], c = COURSES[cid];
-  const teeId = p.teeByCourse?.[cid] || c.tees[Math.min(1, c.tees.length - 1)].id;
+  const pk = picks(), cid = COURSES[pk.course] ? pk.course : ids[0], c = COURSES[cid];
+  const teeId = pk.tee?.[cid] || c.tees[Math.min(1, c.tees.length - 1)].id;
   const t = c.tees.find(x => x.id === teeId) || c.tees[0];
   const tot = t.m.reduce((a, b) => a + b, 0), par = t.par.reduce((a, b) => a + b, 0);
   const active = Store.list('rounds/').filter(r => !r.finishedAt && r.source !== 'tangent').sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''))[0];
@@ -130,8 +147,8 @@ function renderHome() {
     </table></div>
     <p class="note">Course data: golf.co.nz scorecards; hole maps © OpenStreetMap contributors (ODbL). Green positions are from satellite-traced maps, typically within 3–5 m.</p>
   </div>`;
-  $('#pcourse').onchange = e => { const q = profile(); q.lastCourse = e.target.value; setProfile(q); renderHome(); };
-  $('#ptee').onchange = e => { const q = profile(); q.teeByCourse = { ...q.teeByCourse, [cid]: e.target.value }; setProfile(q); renderHome(); };
+  $('#pcourse').onchange = e => { setPicks({ course: e.target.value }); renderHome(); };
+  $('#ptee').onchange = e => { setPicks({ tee: { ...picks().tee, [cid]: e.target.value } }); renderHome(); };
   $('#view').querySelector('[data-course]')?.addEventListener('click', e => { setFilter({ course: e.currentTarget.dataset.course }); });
 }
 
@@ -507,7 +524,6 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const ds = t.dataset;
   if (ds.go) return go(ds.go);
-  if (ds.tee) { const [cid, tid] = ds.tee.split(':'); const p = profile(); p.teeByCourse = { ...p.teeByCourse, [cid]: tid }; setProfile(p); return renderHome(); }
   if (ds.start) {
     const [courseId, teeId] = ds.start.split(':');
     const r = { id: uid(), courseId, teeId, date: today(), startedAt: new Date().toISOString(), finishedAt: null, currentHole: 1, holes: {}, shots: [] };
@@ -583,6 +599,9 @@ function showSettings() {
     q.units = $('#units').value; q.handicap = $('#hcp').value === '' ? null : +$('#hcp').value;
     const k = p.units === 'yd' ? 1 / 1.09361 : 1;
     q.bag = q.bag.map((b, i) => ({ ...b, name: $(`[data-bn="${i}"]`).value || b.name, carry: Math.round((+$(`[data-bc="${i}"]`).value || 0) * k) }));
+    const before = profile(), now = Date.now();
+    q._t = { ...(before._t || {}) };
+    for (const f of PROFILE_FIELDS) if (JSON.stringify(before[f]) !== JSON.stringify(q[f])) q._t[f] = now;
     setProfile(q);
   };
   $('#sheet').querySelectorAll('input,select').forEach(el => el.addEventListener('change', () => { upd(); if (el.id === 'units') showSettings(); }));
