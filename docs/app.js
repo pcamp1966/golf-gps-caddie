@@ -344,7 +344,7 @@ function leaks(A) {
   return CATS.map(([k, l]) => [k, l, A.sg[k], cat[k]]).sort((a, b) => a[2] - b[2]);
 }
 function road(A) {
-  const need = A.score - 89.5, L = [];
+  const need = A.score - 89, L = [];
   if (A.three > 2) L.push([`Cut 3-putts from ${A.three.toFixed(1)} to 2 per 18`, A.three - 2]);
   if (A.sg) {
     const restPutt = -A.sg.putt - Math.max(0, A.three - 2); if (restPutt > .3) L.push(['Rest of putting up to the benchmark', restPutt]);
