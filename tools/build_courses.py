@@ -103,5 +103,22 @@ h['tee']=[round(a[0]+(b[0]-a[0])*t,6),round(a[1]+(b[1]-a[1])*t,6)]; h['line']=[h
 h['flags']=['Tee position estimated (OSM still shows an older par-4 routing); green from OSM']
 out['helensville']['holes'][5]['flags']=[]
 for h in out['royalwellington']['holes']: h['flags']=[]  # OSM lines start at ~White tees; longer tees are projected back in the app
+
+# Courses known only from Tangent Golf rounds (no OSM mapping yet): straight tee->pin lines, circular greens.
+for cid,c in json.load(open(os.path.join(ROOT,'data','tangent_courses.json'))).items():
+    hl=[]
+    for n,tla,tlo,pla,plo,rad_m in c['geo']:
+        tee,pin=[tla,tlo],[pla,plo]
+        v=xy(tee,pin); L=math.hypot(*v); u=(v[0]/L,v[1]/L)
+        front=ll((u[0]*rad_m,u[1]*rad_m),pin); back=ll((-u[0]*rad_m,-u[1]*rad_m),pin)
+        poly=[ll((rad_m*math.cos(a*math.pi/8),rad_m*math.sin(a*math.pi/8)),pin) for a in range(17)]
+        card=c['tees'][0]['m'][n-1]
+        flags=['Approximate map: tee and green centre from Tangent GPS, no hazards mapped']
+        print(cid,n,round(L),card)
+        hl.append(dict(n=n,par=c['par'][n-1],line=[r6(tee),r6(pin)],tee=r6(tee),
+             green=dict(front=front,middle=r6(pin),back=back,poly=poly),osmLen=round(L),flags=flags))
+    out[cid]=dict(id=cid,**{k:c[k] for k in ['name','short','region','source']},
+        tees=[dict(t,par=t.get('par',c['par'])) for t in c['tees']],holes=hl,
+        features={k:[] for k in ['bunker','water','tee','fairway','green','course']})
 json.dump(out,open(os.path.join(ROOT,'docs','courses.json'),'w'),separators=(',',':'))
 print(os.path.getsize(os.path.join(ROOT,'docs','courses.json')))
