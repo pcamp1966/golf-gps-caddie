@@ -593,5 +593,12 @@ function showSettings() {
 Store.on(() => { if (!$('#sheet').hidden || cur.hole || location.hash.includes('play') || document.activeElement?.tagName === 'SELECT') return; clearTimeout(cur.rt); cur.rt = setTimeout(render, 150); });
 window.addEventListener('resize', () => cur.hole && drawHole());
 fetch('courses.json').then(r => r.json()).then(d => { COURSES = d; render(); Store.init(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !cur.hole) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 }
