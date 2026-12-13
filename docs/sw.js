@@ -1,4 +1,4 @@
-const V = 'caddie-v7';
+const V = 'caddie-v8';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'config.js', 'courses.json', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(CORE.map(x => new Request(x, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))); self.clients.claim(); });

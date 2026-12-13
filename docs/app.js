@@ -572,7 +572,11 @@ function showSettings() {
     <h3 style="margin:10px 0 8px">Your bag · carry (${unit()})</h3>
     <div class="bag">${p.bag.map((b, i) => `<input data-bn="${i}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${i}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry">`).join('')}</div>
     <p class="note">Used for club suggestions. Step 2 will learn these from your logged shots.</p>
-    <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}`);
+    <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}
+    <h3 style="margin:16px 0 8px">Move rounds between devices</h3>
+    <p class="note">Save your rounds to a file, then import that file on another device or browser. Rounds already there are kept.</p>
+    <div class="toggles"><button class="btn ghost" id="exportRounds" style="flex:1">Export rounds (${Store.list('rounds/').length})</button><label class="btn ghost" style="flex:1;text-align:center;cursor:pointer">Import rounds file<input id="importRounds" type="file" accept=".json,application/json" hidden></label></div>
+    <p class="note" id="iomsg"></p>`);
   $('#units').value = p.units;
   const upd = () => {
     const q = profile();
@@ -587,6 +591,27 @@ function showSettings() {
   $('#verify')?.addEventListener('click', async () => { try { await Store.verify($('#em').value.trim(), $('#code').value.trim()); showSettings(); } catch (e) { msg(e.message); } });
   $('#signout')?.addEventListener('click', async () => { await Store.signOut(); showSettings(); });
   $('#syncnow')?.addEventListener('click', () => Store.sync());
+  const io = t => { $('#iomsg').textContent = t; };
+  $('#exportRounds').addEventListener('click', () => {
+    const rounds = Store.list('rounds/').map(({ path, ...r }) => r);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'caddie', kind: 'rounds', version: 1, exportedAt: new Date().toISOString(), rounds })], { type: 'application/json' }));
+    a.download = `caddie-rounds-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    io(`Saved ${rounds.length} rounds to your downloads.`);
+  });
+  $('#importRounds').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      const list = Array.isArray(d) ? d : d.rounds;
+      if (!Array.isArray(list)) throw new Error('That file has no rounds in it.');
+      const ok = list.filter(r => r && typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) && COURSES[r.courseId] && r.holes && typeof r.holes === 'object');
+      let added = 0;
+      for (const r of ok) if (!Store.get('rounds/' + r.id)) { Store.put('rounds/' + r.id, r); added++; }
+      io(`Imported ${added} new round${added === 1 ? '' : 's'}${ok.length - added ? `, ${ok.length - added} already here` : ''}${list.length - ok.length ? `, ${list.length - ok.length} skipped` : ''}.${Store.user ? ' Syncing now.' : ' Sign in above to sync them to your other devices.'}`);
+    } catch (err) { io('Could not import: ' + err.message); }
+    e.target.value = '';
+  });
 }
 
 // ---------- boot ----------
