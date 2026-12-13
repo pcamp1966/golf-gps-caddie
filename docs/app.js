@@ -86,7 +86,7 @@ function renderHome() {
   const p = profile();
   const rounds = Store.list('rounds/').sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''));
   const active = rounds.find(r => !r.finishedAt);
-  const recent = rounds.filter(r => r.finishedAt).slice(0, 8);
+  const recent = rounds.filter(r => r.finishedAt).slice(0, 25);
   $('#view').innerHTML = `
     <div class="hero"><h2>Break 90.</h2><p>Bogey golf is 90 on a par 72. Pick a course, play smart, and the numbers will show where the shots go.</p></div>
     ${active ? (() => { const s = roundSummary(active); return s ? `<div class="section" style="padding-top:0"><button class="btn full" data-go="#/play/${esc(active.id)}/${active.currentHole || 1}">Continue round · ${esc(s.c.short)} · thru ${s.n} · ${s.strokes ? (s.strokes - s.par >= 0 ? '+' : '') + (s.strokes - s.par) : 'E'}</button></div>` : ''; })() : ''}
@@ -260,6 +260,7 @@ function showCard(r, done) {
   const fwH = Object.entries(H).filter(([i, h]) => tee.par[i - 1] > 3 && h.fairway);
   sheet(`<button class="icon close" aria-label="Close">×</button><h2>${done ? 'Round saved' : 'Scorecard'}</h2>
     <p style="margin:-6px 0 12px;color:var(--mute)">${esc(s.c.short)} · ${esc(tee.name)} · ${esc(r.date)} · <b style="color:var(--ink)">${s.strokes} (${s.strokes - s.par > 0 ? '+' : ''}${s.strokes - s.par})</b> · ${putts} putts${fwH.length ? ` · ${fwH.filter(([, h]) => h.fairway === 'hit').length}/${fwH.length} fairways` : ''}</p>
+    ${r.tangent?.sg ? `<p class="note" style="margin:-4px 0 12px">Strokes gained vs ${esc(r.tangent.benchmark || '20 handicap')} (Tangent): ${[['Drive', 'driving'], ['Approach', 'approach'], ['Short', 'short'], ['Putt', 'putting'], ['Total', 'total']].map(([l, k]) => `${l} <b style="color:${r.tangent.sg[k] >= 0 ? 'var(--fair)' : '#d33'}">${r.tangent.sg[k] > 0 ? '+' : ''}${r.tangent.sg[k].toFixed(1)}</b>`).join(' · ')}</p>` : ''}
     <div class="scroll">${half([1, 2, 3, 4, 5, 6, 7, 8, 9])}</div><div class="scroll" style="margin-top:10px">${half([10, 11, 12, 13, 14, 15, 16, 17, 18])}</div>
     <div class="toggles" style="margin-top:14px">${r.finishedAt ? `<button class="btn ghost" data-go="#/play/${esc(r.id)}/1" style="flex:1">Edit holes</button>` : ''}<button class="btn" data-go="#/" style="flex:1">Home</button></div>`);
   $('#sheet').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', closeSheet));
