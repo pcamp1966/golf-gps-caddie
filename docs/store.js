@@ -5,7 +5,7 @@ const Store = (() => {
   let docs = {};
   try { docs = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { docs = {}; }
   const subs = new Set(), mergers = {};
-  let sb = null, user = null, syncing = false, status = 'local';
+  let sb = null, user = null, syncing = false, status = 'local', lastSync = null;
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(docs)); } catch {} };
   const emit = () => subs.forEach(f => f());
@@ -67,7 +67,7 @@ const Store = (() => {
         if (e2) throw e2;
         up.forEach(u => { docs[u.path].dirty = false; });
       }
-      save(); setStatus('synced');
+      save(); lastSync = new Date(); setStatus('synced');
     } catch (e) { console.warn('sync failed', e); setStatus('sync-error'); }
     finally { syncing = false; emit(); }
   }
@@ -87,6 +87,6 @@ const Store = (() => {
     get, put, list, remove, init, sync, signIn, verify, signOut,
     merge: (prefix, fn) => { mergers[prefix] = fn; },
     on: f => (subs.add(f), () => subs.delete(f)),
-    get status() { return status; }, get user() { return user; }, get configured() { return !!sb; },
+    get status() { return status; }, get lastSync() { return lastSync; }, get user() { return user; }, get configured() { return !!sb; },
   };
 })();
