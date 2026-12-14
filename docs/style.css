@@ -254,3 +254,16 @@ body.light .toggles{gap:10px}
 .mix div{display:flex;align-items:center;gap:6px}.mix b{color:var(--ink)}
 .sw{width:10px;height:10px;border-radius:3px}
 .discard{display:block;margin:10px auto 0;color:#b23a31;font-size:14px;font-weight:600;padding:6px 10px}
+.dist .plays{background:#ffffffe6;color:var(--ink);flex-wrap:wrap;row-gap:0}
+.dist .plays span{color:#5b6b63}.dist .plays b{font-size:24px}
+.dist .plays em{font-style:normal;font-weight:700;font-size:14px;color:#0d3b2c;width:100%}
+.wind{position:absolute;right:10px;top:44px;display:flex;align-items:center;gap:6px;background:#0d3b2ccc;backdrop-filter:blur(4px);border-radius:12px;padding:5px 10px;pointer-events:none}
+.wind i{font-style:normal;font-size:22px;font-weight:800;color:#9fd3ff;display:inline-block;line-height:1}
+.wind b{font:800 20px "Inter Tight",sans-serif}
+.wind small{font-size:11px;line-height:1.2;color:#cfe3d8}
+.logrow{display:flex;gap:8px;margin-top:10px;align-items:stretch}
+.logrow select{flex:1;min-height:46px;font-weight:600}
+.logrow .btn{min-height:46px}
+.bag{grid-template-columns:minmax(0,1fr) 80px 90px!important}
+.bag>small{color:var(--mute);font-size:12px}
+.bag .lrn{font-weight:700;text-align:right}.bag .lrn small{color:var(--mute);font-weight:400}
