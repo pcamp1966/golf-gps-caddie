@@ -253,3 +253,4 @@ body.light .toggles{gap:10px}
 .mix{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 4px;font-size:13px;color:var(--mute)}
 .mix div{display:flex;align-items:center;gap:6px}.mix b{color:var(--ink)}
 .sw{width:10px;height:10px;border-radius:3px}
+.discard{display:block;margin:10px auto 0;color:#b23a31;font-size:14px;font-weight:600;padding:6px 10px}
