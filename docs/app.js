@@ -314,8 +314,8 @@ function renderRound(id) {
     ${worst.length ? `<div class="lcard"><h3>Costliest holes</h3><div class="costly">${worst.map(([n, h]) => { const cat = h.sgCat ? CATS.map(([, l, k]) => [l, h.sgCat[k]]).sort((a, b) => a[1] - b[1])[0] : null;
       return `<div><b>Hole ${n}</b><span>Par ${tee.par[n - 1]} · scored ${h.strokes}</span><span class="neg">${sgn(h.sg)}</span>${cat ? `<small>Mostly ${cat[0].toLowerCase()} (${sgn(cat[1])})</small>` : ''}</div>`; }).join('')}</div></div>` : ''}
     ${Object.keys(byHole).length ? `<div class="lcard"><h3>Shot by shot</h3>${Object.entries(byHole).sort((a, b) => a[0] - b[0]).map(([n, shots]) => `<details><summary><b>Hole ${n}</b> · par ${tee.par[n - 1]} · ${H[n]?.strokes ?? '–'} strokes${H[n]?.sg != null ? ` · <span class="${pn(H[n].sg)}">${sgn(H[n].sg)}</span>` : ''}</summary>
-      <table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>SG</th></tr>
-      ${shots.sort((a, b) => a.n - b.n).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(clubName(x.club))}</td><td>${esc(x.lie || '')}</td><td>${x.toPinYd != null ? fmt(x.toPinYd * YD) + unit() : x.putt ? esc(x.putt) : ''}</td><td>${x.yards ? fmt(x.yards * YD) + unit() : ''}</td><td>${esc(x.endLie || '')}${x.penalties ? ' · penalty' : ''}</td><td class="${pn(x.sg)}">${x.sg != null ? sgn(x.sg, 2) : ''}</td></tr>`).join('')}</table></details>`).join('')}</div>` : ''}
+      <table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>Wind</th><th>SG</th></tr>
+      ${shots.sort((a, b) => a.n - b.n).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.clubName || clubName(x.club))}</td><td>${esc(x.lie || '')}</td><td>${x.toPinYd != null ? fmt(x.toPinYd * YD) + unit() : x.putt ? esc(x.putt) : ''}</td><td>${x.yards ? fmt(x.yards * YD) + unit() : ''}</td><td>${esc(x.endLie || '')}${x.penalties ? ' · penalty' : ''}</td><td>${x.wind ? `${x.wind.kmh} km/h ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(x.wind.dir / 45) % 8]}` : ''}</td><td class="${pn(x.sg)}">${x.sg != null ? sgn(x.sg, 2) : ''}</td></tr>`).join('')}</table></details>`).join('')}</div>` : ''}
     <div class="toggles"><button class="btn ghost" data-go="#/play/${esc(r.id)}/1">Edit holes</button><button class="btn ghost danger" id="delround">Delete round</button></div>
   </div>`;
   $('#delround').onclick = () => { if (confirm('Delete this round?')) { Store.remove('rounds/' + r.id); go('#/rounds'); } };
@@ -459,6 +459,7 @@ function drawHole() {
   const near = me && dist(me, g.middle) < 1200;
   const teeP = teePoint(hole, cur.tee.m[cur.n - 1]);
   const from = near ? me : teeP;
+  Object.assign(cur, { near, teeP });
   const keyPts = [...hole.line, ...g.poly, teeP].map(fwd);
   const xs = keyPts.map(p => p[0]), ys = keyPts.map(p => p[1]);
   const len = Math.max(...ys.map(Math.abs)), half = Math.max(45, Math.max(...xs.map(Math.abs)) + 25);
@@ -469,11 +470,15 @@ function drawHole() {
   const f = c.features, P = (arr, fill, extra = '') => (arr || []).map(p => `<polygon points="${pts(p, fwd)}" fill="${fill}" ${extra}/>`).join('');
   const [fx, fy] = fwd(g.front), [mx, my] = fwd(g.middle), [bx, by] = fwd(g.back);
   const [ux, uy] = fwd(from);
+  const wind = getWind(c), rel = windRel(wind, from, g.middle), pl = playsLike(dist(from, g.middle), rel);
+  const offTee = (cur.r?.shots || []).some(x => x.hole === cur.n && x.source === 'caddie') || (near && dist(me, teeP) > 40);
+  cur.offTee = offTee;
+  const sname = suggest(pl, offTee).replace(/\+$/, ''); cur.sugg = profile().bag.find(b => b.name === sname)?.id || null;
   let tapSvg = '', tapHtml = '';
   if (tap) {
     const [tx, ty] = fwd(tap);
     tapSvg = `<line x1="${ux}" y1="${uy}" x2="${tx}" y2="${ty}" stroke="#fff" stroke-width="1.6"/><line x1="${tx}" y1="${ty}" x2="${mx}" y2="${my}" stroke="#fff" stroke-width="1.6" stroke-dasharray="4 3"/><circle cx="${tx}" cy="${ty}" r="5" fill="#fff" stroke="#000" stroke-width="1.5"/>`;
-    const a = dist(from, tap), b = dist(tap, g.middle), club = suggest(a);
+    const a = dist(from, tap), b = dist(tap, g.middle), club = suggest(playsLike(a, windRel(wind, from, tap)), offTee);
     tapHtml = `<div class="tapinfo">To here <b>${fmt(a)}</b> · then <b>${fmt(b)}</b> to pin${club ? ` · ${esc(club)}` : ''}</div>`;
   }
   map.innerHTML = `<svg id="svg" viewBox="${x0} ${y0} ${vw} ${vh}" preserveAspectRatio="xMidYMid meet">
@@ -487,7 +492,9 @@ function drawHole() {
     ${near ? '' : (() => { const [a, b] = fwd(teeP); return `<rect x="${a - 4}" y="${b - 3}" width="8" height="6" rx="1.5" fill="${cur.tee.color}" stroke="#000" stroke-width="1"/>`; })()}
     ${tapSvg}
   </svg>
-  <div class="dist"><div><span>Back</span><b>${fmt(dist(from, g.back))}</b></div><div class="mid"><span>Middle</span><b>${fmt(dist(from, g.middle))}</b></div><div><span>Front</span><b>${fmt(dist(from, g.front))}</b></div></div>
+  <div class="dist"><div><span>Back</span><b>${fmt(dist(from, g.back))}</b></div><div class="mid"><span>Middle</span><b>${fmt(dist(from, g.middle))}</b></div><div><span>Front</span><b>${fmt(dist(from, g.front))}</b></div>
+    <div class="plays"><span>Plays</span><b>${fmt(pl)}</b><em>${esc(suggest(pl, offTee))}</em></div></div>
+  ${wind ? `<div class="wind" title="Wind from ${wind.dir}°, gusts ${wind.gust} km/h"><i style="transform:rotate(${(wind.dir + 180 - bearing(hole.tee, g.middle) + 360) % 360}deg)">↑</i><b>${wind.kmh}</b><small>km/h${wind.gust > wind.kmh + 5 ? ` · gusts ${wind.gust}` : ''}<br>${windText(rel)}</small></div>` : ''}
   <div class="gps ${near ? 'ok' : 'off'}">${near ? `GPS ±${Math.round(meAcc)}m` : me ? 'Off course · from tee' : 'From tee'}</div>${tapHtml}`;
   const svg = $('#svg');
   svg.onclick = e => {
@@ -498,11 +505,81 @@ function drawHole() {
   };
 }
 
-function suggest(m) {
-  const bag = profile().bag.filter(b => b.carry > 0).sort((a, b) => a.carry - b.carry);
-  const b = bag.find(x => x.carry >= m - 4);
+// ---------- clubs, learned distances, wind ----------
+const clubId = code => {
+  if (!code) return null; const c = String(code);
+  if (/^dr$/i.test(c) || /^driver$/i.test(c)) return 'driver';
+  let m;
+  if ((m = c.match(/^(\d)W$/i))) return m[1] + 'wood';
+  if (/^\dH$/i.test(c) || /^hybrid$/i.test(c)) return 'hybrid';
+  if ((m = c.match(/^(\d)I$/i))) return m[1] + 'iron';
+  if (/^AW$/i.test(c)) return 'gw';
+  if (/^(PW|GW|SW|LW)$/i.test(c)) return c.toLowerCase();
+  if (/^pu/i.test(c)) return 'putter';
+  return c.toLowerCase().replace(/\s/g, '');
+};
+let learnedMemo = null;
+function learned() {
+  const rounds = Store.list('rounds/'), key = rounds.length + ':' + rounds.reduce((a, r) => a + (r.shots?.length || 0), 0);
+  if (learnedMemo?.key === key) return learnedMemo.v;
+  const by = {};
+  for (const r of rounds) {
+    const c = COURSES[r.courseId], shots = (r.shots || []).slice().sort((a, b) => a.hole - b.hole || a.n - b.n);
+    shots.forEach((x, i) => {
+      if (x.putt || x.penalties || !x.club) return;
+      const id = clubId(x.club); if (!id || id === 'putter') return;
+      if (x.lie && !['Tee', 'Fairway', 'Rough'].includes(x.lie)) return;
+      const nx = shots[i + 1]?.hole === x.hole ? shots[i + 1] : null;
+      let yd = null;
+      if (x.source === 'caddie') {
+        yd = x.yards || (!nx && r.holes?.[x.hole]?.putts && c ? dist([x.lat, x.lon], c.holes[x.hole - 1].green.middle) * 1.09361 : null);
+      } else if (x.toPinYd != null) {
+        // Tangent: shot length from the change in distance to the pin (its GPS points are interpolated).
+        if (x.endLie === 'Green' || nx?.putt) yd = x.toPinYd;
+        else if (nx?.toPinYd != null) yd = x.toPinYd - nx.toPinYd;
+      }
+      const m = yd * YD; if (!m || m < 35) return;
+      (by[id] = by[id] || []).push(m);
+    });
+  }
+  const v = {};
+  // 65th percentile: a solid strike, not a mishit or a layup.
+  for (const [id, a] of Object.entries(by)) { a.sort((p, q) => p - q); v[id] = { m: a[Math.floor(a.length * 0.65)], n: a.length }; }
+  learnedMemo = { key, v };
+  return v;
+}
+const carryOf = b => { const l = learned()[b.id]; return l && l.n >= 5 ? l.m : b.carry; };
+function suggest(m, offTee = false) {
+  const bag = profile().bag.filter(b => b.id !== 'putter' && !(offTee && b.id === 'driver') && carryOf(b) > 0).map(b => ({ ...b, c: carryOf(b) })).sort((a, b) => a.c - b.c);
+  const b = bag.find(x => x.c >= m - 4);
   return b ? b.name : bag.length ? bag[bag.length - 1].name + '+' : '';
 }
+const bearing = (a, b) => { const y = Math.sin((b[1] - a[1]) * rad) * Math.cos(b[0] * rad), x = Math.cos(a[0] * rad) * Math.sin(b[0] * rad) - Math.sin(a[0] * rad) * Math.cos(b[0] * rad) * Math.cos((b[1] - a[1]) * rad); return (Math.atan2(y, x) / rad + 360) % 360; };
+const windCache = {};
+function getWind(c) {
+  const w = windCache[c.id];
+  if (w && Date.now() - w.t < 10 * 60e3) return w.data;
+  if (w?.loading) return w.data;
+  const [lat, lon] = c.holes[0].tee;
+  windCache[c.id] = { t: w?.t || 0, data: w?.data || null, loading: true };
+  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh&timezone=auto`)
+    .then(r => r.json()).then(j => {
+      const cw = j.current; if (!cw) throw new Error('no wind');
+      windCache[c.id] = { t: Date.now(), data: { kmh: Math.round(cw.wind_speed_10m), dir: Math.round(cw.wind_direction_10m), gust: Math.round(cw.wind_gusts_10m), at: cw.time } };
+      if (cur.hole && cur.c?.id === c.id) drawHole();
+    }).catch(() => { windCache[c.id] = { t: Date.now() - 8 * 60e3, data: w?.data || null }; });
+  return w?.data || null;
+}
+// Wind relative to a shot from a to b: head > 0 is into the wind, cross > 0 blows right to left.
+function windRel(w, a, b) {
+  if (!w) return null;
+  const d = (w.dir - bearing(a, b)) * rad;
+  return { head: w.kmh * Math.cos(d), cross: w.kmh * Math.sin(d) };
+}
+// Rule of thumb: 1% per mph into the wind, 0.5% per mph downwind.
+const playsLike = (m, rel) => { if (!rel) return m; const mph = rel.head / 1.609; return m * (1 + (mph > 0 ? 0.01 : 0.005) * mph); };
+const windText = rel => { if (!rel) return ''; const p = []; if (rel.head >= 3) p.push(`into ${Math.round(rel.head)}`); else if (rel.head <= -3) p.push(`helping ${Math.round(-rel.head)}`);
+  if (Math.abs(rel.cross) >= 3) p.push(`${rel.cross > 0 ? 'R→L' : 'L→R'} ${Math.round(Math.abs(rel.cross))}`); return p.join(' · ') || 'calm'; };
 
 function drawPanel() {
   const { r, tee, n } = cur, h = r.holes[n] || {}, par = tee.par[n - 1];
@@ -515,12 +592,21 @@ function drawPanel() {
       <div class="step"><label>Putts</label><div><button data-d="putts:-1" aria-label="Less">−</button><span class="v">${h.putts ?? '–'}</span><button data-d="putts:1" aria-label="More">+</button></div></div>
     </div>
     <div class="toggles">${par > 3 ? ['left', 'hit', 'right'].map(v => `<button class="chip ${h.fairway === v ? 'on' : ''}" data-fw="${v}">${v === 'hit' ? 'FW hit' : v === 'left' ? '← Miss' : 'Miss →'}</button>`).join('') : ''}<button class="chip ${h.penalties ? 'on' : ''}" data-d="penalties:1">Pen ${h.penalties || 0}</button>${h.penalties ? `<button class="chip" data-d="penalties:-1" aria-label="Remove penalty">−</button>` : ''}</div>
+    ${r.finishedAt ? '' : (() => {
+      const hs = (r.shots || []).filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
+      const clubs = profile().bag.filter(b => b.id !== 'putter');
+      const want = cur.club || cur.sugg, pick = want && clubs.some(b => b.id === want) ? want : null;
+      return `<div class="logrow"><select id="club" aria-label="Club"><option value="">Club…</option>${clubs.map(b => `<option value="${esc(b.id)}" ${pick === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+        <button class="btn" id="logshot">Log shot ${hs.length + 1}</button>${hs.length ? `<button class="chip" id="undoshot" aria-label="Undo last shot">Undo</button>` : ''}</div>
+        <p class="note" id="lognote">${hs.length ? hs.map(x => `${x.n}. ${esc(x.clubName)}${x.yards ? ' ' + fmt(x.yards * YD) + unit() : ''}`).join(' · ') : cur.near ? 'Stand by your ball, pick the club, then log the shot.' : 'Off course: the first shot logs from the tee. For later shots, tap the map where your ball is.'}</p>`;
+    })()}
     <div class="tot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'})</span><span>vs 90 pace: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span></div>
     <div class="toggles"><button class="btn ghost" id="cardBtn" style="flex:1;min-height:44px">Scorecard</button>${s.n >= 9 && !r.finishedAt ? `<button class="btn" id="finish" style="flex:1">Finish round</button>` : ''}</div>
     ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}
     <p class="note">Tap the map to measure a layup. Distances are to the green's front, middle and back.${cur.hole.flags?.length ? ' ⚠ ' + esc(cur.hole.flags.join('; ')) : ''}</p>`;
 }
 
+document.addEventListener('change', e => { if (e.target.id === 'club') cur.club = e.target.value; });
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const ds = t.dataset;
@@ -536,16 +622,44 @@ document.addEventListener('click', e => {
     if (k === 'strokes' && h.strokes == null) h.strokes = cur.tee.par[cur.n - 1];
     else if (k === 'putts' && h.putts == null) h.putts = 2;
     else h[k] = Math.max(0, (h[k] || 0) + +v);
+    if (k === 'putts') { const ns = (cur.r.shots || []).filter(x => x.hole === cur.n && x.source === 'caddie').length; if (ns && (h.strokes || 0) < ns + h.putts) h.strokes = ns + h.putts; }
     saveRound(cur.r); return drawPanel();
   }
   if (ds.fw && cur.r) { const h = cur.r.holes[cur.n] = { ...(cur.r.holes[cur.n] || {}) }; h.fairway = h.fairway === ds.fw ? null : ds.fw; saveRound(cur.r); return drawPanel(); }
   if (t.id === 'cardBtn') return showCard(cur.r);
+  if (t.id === 'logshot' && cur.r) return logShot();
+  if (t.id === 'undoshot' && cur.r) {
+    const hs = cur.r.shots.filter(x => x.hole === cur.n && x.source === 'caddie'), last = hs[hs.length - 1];
+    cur.r.shots = cur.r.shots.filter(x => x !== last);
+    const prev = hs[hs.length - 2]; if (prev) { delete prev.endLat; delete prev.endLon; delete prev.yards; }
+    saveRound(cur.r); return drawPanel();
+  }
   if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; go('#/'); } return; }
   if (t.id === 'finish') { cur.r.finishedAt = new Date().toISOString(); saveRound(cur.r); return showCard(cur.r, true); }
   if (t.id === 'back') return go(location.hash.startsWith('#/round/') ? '#/rounds' : '#/');
   if (t.id === 'gear') return showSettings();
   if (t.classList.contains('close')) return closeSheet();
 });
+
+function logShot() {
+  const { r, n, hole } = cur, note = t => { const el = $('#lognote'); if (el) el.textContent = t; };
+  const clubIdv = $('#club').value; if (!clubIdv) return note('Pick a club first.');
+  const club = profile().bag.find(b => b.id === clubIdv);
+  r.shots = r.shots || [];
+  const hs = r.shots.filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
+  const start = cur.near ? me : cur.tap || (hs.length ? null : cur.teeP);
+  if (!start) return note('Tap the map where your ball is, then log the shot.');
+  const prev = hs[hs.length - 1];
+  if (prev) { prev.endLat = start[0]; prev.endLon = start[1]; prev.yards = Math.round(dist([prev.lat, prev.lon], start) * 1.09361); }
+  const w = getWind(cur.c);
+  r.shots.push({ source: 'caddie', hole: n, n: hs.length + 1, club: club.id, clubName: club.name, lat: +start[0].toFixed(6), lon: +start[1].toFixed(6),
+    at: new Date().toISOString(), gps: !!cur.near, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
+    wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
+  const h = r.holes[n] = { ...(r.holes[n] || {}) };
+  if ((h.strokes || 0) < hs.length + 1 + (h.putts || 0)) h.strokes = hs.length + 1 + (h.putts || 0);
+  cur.club = null; cur.tap = null;
+  saveRound(r); drawHole(); drawPanel();
+}
 
 // ---------- sheets ----------
 function sheet(html) { const s = $('#sheet'); s.innerHTML = `<div class="s" role="dialog" aria-modal="true">${html}</div>`; s.hidden = false; }
@@ -588,8 +702,8 @@ function showSettings() {
       <div class="field"><label for="hcp">Handicap index</label><input id="hcp" type="number" step="0.1" inputmode="decimal" value="${p.handicap ?? ''}"></div>
     </div>
     <h3 style="margin:10px 0 8px">Your bag · carry (${unit()})</h3>
-    <div class="bag">${p.bag.map((b, i) => `<input data-bn="${i}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${i}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry">`).join('')}</div>
-    <p class="note">Used for club suggestions. Step 2 will learn these from your logged shots.</p>
+    <div class="bag"><small>Club</small><small>Your carry</small><small>From shots</small>${p.bag.map((b, i) => { const l = learned()[b.id]; return `<input data-bn="${i}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${i}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry"><span class="lrn">${l ? `${fmt(l.m)} <small>(${l.n})</small>` : '–'}</span>`; }).join('')}</div>
+    <p class="note">“From shots” is a solid strike from your Tangent and logged shots (the 65th percentile, so mishits and layups don't drag it down). Club suggestions use it once a club has 5 shots, otherwise your carry.</p>
     <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}
     <h3 style="margin:16px 0 8px">Move rounds between devices</h3>
     <p class="note">Save your rounds to a file, then import that file on another device or browser. Rounds already there are kept.</p>
