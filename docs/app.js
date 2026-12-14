@@ -517,6 +517,7 @@ function drawPanel() {
     <div class="toggles">${par > 3 ? ['left', 'hit', 'right'].map(v => `<button class="chip ${h.fairway === v ? 'on' : ''}" data-fw="${v}">${v === 'hit' ? 'FW hit' : v === 'left' ? '← Miss' : 'Miss →'}</button>`).join('') : ''}<button class="chip ${h.penalties ? 'on' : ''}" data-d="penalties:1">Pen ${h.penalties || 0}</button>${h.penalties ? `<button class="chip" data-d="penalties:-1" aria-label="Remove penalty">−</button>` : ''}</div>
     <div class="tot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'})</span><span>vs 90 pace: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span></div>
     <div class="toggles"><button class="btn ghost" id="cardBtn" style="flex:1;min-height:44px">Scorecard</button>${s.n >= 9 && !r.finishedAt ? `<button class="btn" id="finish" style="flex:1">Finish round</button>` : ''}</div>
+    ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}
     <p class="note">Tap the map to measure a layup. Distances are to the green's front, middle and back.${cur.hole.flags?.length ? ' ⚠ ' + esc(cur.hole.flags.join('; ')) : ''}</p>`;
 }
 
@@ -539,6 +540,7 @@ document.addEventListener('click', e => {
   }
   if (ds.fw && cur.r) { const h = cur.r.holes[cur.n] = { ...(cur.r.holes[cur.n] || {}) }; h.fairway = h.fairway === ds.fw ? null : ds.fw; saveRound(cur.r); return drawPanel(); }
   if (t.id === 'cardBtn') return showCard(cur.r);
+  if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; go('#/'); } return; }
   if (t.id === 'finish') { cur.r.finishedAt = new Date().toISOString(); saveRound(cur.r); return showCard(cur.r, true); }
   if (t.id === 'back') return go(location.hash.startsWith('#/round/') ? '#/rounds' : '#/');
   if (t.id === 'gear') return showSettings();
