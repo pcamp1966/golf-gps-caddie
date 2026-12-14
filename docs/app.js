@@ -23,7 +23,7 @@ Store.merge('profile', (local, remote) => {
     let tl = local._t?.[f] || 0, tr = remote._t?.[f] || 0;
     if (f === 'bag') { if (!local.bag || isDefaultBag(local.bag)) tl = -1; if (!remote.bag || isDefaultBag(remote.bag)) tr = -1; }
     if (f === 'handicap') { if (local.handicap == null) tl = -1; if (remote.handicap == null) tr = -1; }
-    if (tl > tr) { out[f] = local[f]; out._t[f] = local._t?.[f] || Date.now(); }
+    if (tl > tr) { out[f] = local[f]; out._t[f] = local._t?.[f] || 1; }
   }
   return out;
 });
@@ -686,23 +686,24 @@ function showCard(r, done) {
   $('#sheet').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', closeSheet));
 }
 
+let settingsSub = null, settingsT = null;
 function showSettings() {
   const p = profile();
   const syncHtml = !Store.configured
     ? `<p class="note">Cross-device sync isn't switched on yet; data is saved on this device.</p>`
     : Store.user
-      ? `<p>Signed in as <b>${esc(Store.user.email)}</b> · ${esc(Store.status)}</p><button class="btn ghost" id="signout">Sign out</button> <button class="btn ghost" id="syncnow">Sync now</button>`
+      ? `<p>Signed in as <b>${esc(Store.user.email)}</b> · ${esc(Store.status)}${Store.lastSync ? ` · last synced ${Store.lastSync.toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' })}` : ''}</p><button class="btn ghost" id="signout">Sign out</button> <button class="btn ghost" id="syncnow">Sync now</button>`
       : `<div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com"></div>
          <button class="btn" id="sendcode">Email me a sign-in code</button>
          <div id="codebox" hidden><div class="field" style="margin-top:10px"><label for="code">Code from email</label><input id="code" inputmode="numeric" autocomplete="one-time-code"></div><button class="btn" id="verify">Sign in</button></div>
          <p class="note" id="authmsg"></p>`;
-  sheet(`<button class="icon close" aria-label="Close">×</button><h2>Settings</h2>
+  sheet(`<button class="icon close" aria-label="Close">×</button><h2 id="settingsH">Settings</h2>
     <div class="grid2">
       <div class="field"><label for="units">Distances</label><select id="units"><option value="m">Metres</option><option value="yd">Yards</option></select></div>
       <div class="field"><label for="hcp">Handicap index</label><input id="hcp" type="number" step="0.1" inputmode="decimal" value="${p.handicap ?? ''}"></div>
     </div>
     <h3 style="margin:10px 0 8px">Your bag · carry (${unit()})</h3>
-    <div class="bag"><small>Club</small><small>Your carry</small><small>From shots</small>${p.bag.map((b, i) => { const l = learned()[b.id]; return `<input data-bn="${i}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${i}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry"><span class="lrn">${l ? `${fmt(l.m)} <small>(${l.n})</small>` : '–'}</span>`; }).join('')}</div>
+    <div class="bag"><small>Club</small><small>Your carry</small><small>From shots</small>${p.bag.map(b => { const l = learned()[b.id]; return `<input data-bn="${esc(b.id)}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${esc(b.id)}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry"><span class="lrn">${l ? `${fmt(l.m)} <small>(${l.n})</small>` : '–'}</span>`; }).join('')}</div>
     <p class="note">“From shots” is a solid strike from your Tangent and logged shots (the 65th percentile, so mishits and layups don't drag it down). Club suggestions use it once a club has 5 shots, otherwise your carry.</p>
     <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}
     <h3 style="margin:16px 0 8px">Move rounds between devices</h3>
@@ -710,17 +711,30 @@ function showSettings() {
     <div class="toggles"><button class="btn ghost" id="exportRounds" style="flex:1">Export rounds (${Store.list('rounds/').length})</button><label class="btn ghost" style="flex:1;text-align:center;cursor:pointer">Import rounds file<input id="importRounds" type="file" accept=".json,application/json" hidden></label></div>
     <p class="note" id="iomsg"></p>`);
   $('#units').value = p.units;
-  const upd = () => {
-    const q = profile();
-    q.units = $('#units').value; q.handicap = $('#hcp').value === '' ? null : +$('#hcp').value;
-    const k = p.units === 'yd' ? 1 / 1.09361 : 1;
-    q.bag = q.bag.map((b, i) => ({ ...b, name: $(`[data-bn="${i}"]`).value || b.name, carry: Math.round((+$(`[data-bc="${i}"]`).value || 0) * k) }));
-    const before = profile(), now = Date.now();
-    q._t = { ...(before._t || {}) };
-    for (const f of PROFILE_FIELDS) if (JSON.stringify(before[f]) !== JSON.stringify(q[f])) q._t[f] = now;
-    setProfile(q);
+  // Apply only the field that was edited, on top of the latest profile, so a sheet opened
+  // before a sync can't write old values for the other clubs back over newer ones.
+  const upd = el => {
+    const before = profile(), q = { ...before, bag: before.bag.map(b => ({ ...b })) };
+    const k = p.units === 'yd' ? 1 / 1.09361 : 1, club = q.bag.find(b => b.id === (el.dataset.bn ?? el.dataset.bc));
+    if (el.id === 'units') q.units = el.value;
+    else if (el.id === 'hcp') q.handicap = el.value === '' ? null : +el.value;
+    else if (club && el.dataset.bn != null) club.name = el.value || club.name;
+    else if (club && el.dataset.bc != null) club.carry = Math.round((+el.value || 0) * k);
+    else return;
+    const now = Date.now(); q._t = { ...(before._t || {}) };
+    let changed = false;
+    for (const f of PROFILE_FIELDS) if (JSON.stringify(before[f]) !== JSON.stringify(q[f])) { q._t[f] = now; changed = true; }
+    if (changed) setProfile(q);
   };
-  $('#sheet').querySelectorAll('input,select').forEach(el => el.addEventListener('change', () => { upd(); if (el.id === 'units') showSettings(); }));
+  $('#sheet').querySelectorAll('input,select').forEach(el => el.addEventListener('change', () => { upd(el); if (el.id === 'units') showSettings(); }));
+  // Redraw when a sync brings in changes from another device (skip while typing).
+  settingsSub?.();
+  settingsSub = Store.on(() => {
+    if ($('#sheet').hidden || !$('#settingsH')) { settingsSub?.(); settingsSub = null; return; }
+    if (!Store.user || ($('#sheet').contains(document.activeElement) && document.activeElement.matches('input,select'))) return;
+    clearTimeout(settingsT);
+    settingsT = setTimeout(() => { if ($('#sheet').hidden || !$('#settingsH')) return; const sc = $('#sheet .s').scrollTop; showSettings(); $('#sheet .s').scrollTop = sc; }, 200);
+  });
   const msg = t => { const m = $('#authmsg'); if (m) m.textContent = t; };
   $('#sendcode')?.addEventListener('click', async () => { try { await Store.signIn($('#em').value.trim()); $('#codebox').hidden = false; msg('Check your email for the code (or tap the link on this device).'); } catch (e) { msg(e.message); } });
   $('#verify')?.addEventListener('click', async () => { try { await Store.verify($('#em').value.trim(), $('#code').value.trim()); showSettings(); } catch (e) { msg(e.message); } });
