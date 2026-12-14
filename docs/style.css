@@ -267,3 +267,21 @@ body.light .toggles{gap:10px}
 .bag{grid-template-columns:minmax(0,1fr) 80px 90px!important}
 .bag>small{color:var(--mute);font-size:12px}
 .bag .lrn{font-weight:700;text-align:right}.bag .lrn small{color:var(--mute);font-weight:400}
+/* compact hole panel: map gets ~2/3 of the screen */
+.hole .panel{padding:8px 12px calc(8px + var(--safe-b))}
+.hole .steppers{gap:8px}
+.hole .step{display:flex;align-items:center;padding:3px;border-radius:12px}
+.hole .step label{padding:0 4px 0 8px;font-size:12px;width:3.6em}
+.hole .step>div{flex:1}
+.hole .step button{width:40px;height:40px}
+.hole .step .v{font-size:24px}
+.hole .toggles{margin-top:6px;gap:5px}
+.hole .chip{min-height:34px;padding:4px 10px;font-size:13px}
+.hole .logrow{margin-top:6px;gap:6px}
+.hole .logrow select,.hole .logrow .btn{min-height:42px}
+.hole .note.logged{margin:4px 0 0;min-height:0}
+.hole .note.logged:empty{display:none}
+.foot{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;color:var(--mute)}
+.foot span{flex:1}.foot b{color:var(--ink)}
+.btn.sm{min-height:36px;padding:0 14px;font-size:14px;border-radius:10px}
+#sheet .discard{margin-top:14px}

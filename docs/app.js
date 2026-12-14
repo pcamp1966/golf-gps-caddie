@@ -598,12 +598,11 @@ function drawPanel() {
       const want = cur.club || cur.sugg, pick = want && clubs.some(b => b.id === want) ? want : null;
       return `<div class="logrow"><select id="club" aria-label="Club"><option value="">Club…</option>${clubs.map(b => `<option value="${esc(b.id)}" ${pick === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
         <button class="btn" id="logshot">Log shot ${hs.length + 1}</button>${hs.length ? `<button class="chip" id="undoshot" aria-label="Undo last shot">Undo</button>` : ''}</div>
-        <p class="note" id="lognote">${hs.length ? hs.map(x => `${x.n}. ${esc(x.clubName)}${x.yards ? ' ' + fmt(x.yards * YD) + unit() : ''}`).join(' · ') : cur.near ? 'Stand by your ball, pick the club, then log the shot.' : 'Off course: the first shot logs from the tee. For later shots, tap the map where your ball is.'}</p>`;
+        ${hs.length ? `<p class="note logged" id="lognote">${hs.map(x => `${x.n}. ${esc(x.clubName)}${x.yards ? ' ' + fmt(x.yards * YD) + unit() : ''}`).join(' · ')}</p>` : `<p class="note logged" id="lognote">${cur.near ? '' : 'Off course: tap where your ball is before each later shot.'}</p>`}`;
     })()}
-    <div class="tot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'})</span><span>vs 90 pace: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span></div>
-    <div class="toggles"><button class="btn ghost" id="cardBtn" style="flex:1;min-height:44px">Scorecard</button>${s.n >= 9 && !r.finishedAt ? `<button class="btn" id="finish" style="flex:1">Finish round</button>` : ''}</div>
-    ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}
-    <p class="note">Tap the map to measure a layup. Distances are to the green's front, middle and back.${cur.hole.flags?.length ? ' ⚠ ' + esc(cur.hole.flags.join('; ')) : ''}</p>`;
+    <div class="foot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'}) · vs 90: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span>
+      ${s.n >= 9 && !r.finishedAt ? `<button class="btn sm" id="finish">Finish</button>` : ''}<button class="btn ghost sm" id="cardBtn">Card</button></div>
+    ${cur.hole.flags?.length ? `<p class="note">⚠ ${esc(cur.hole.flags.join('; '))}</p>` : ''}`;
 }
 
 document.addEventListener('change', e => { if (e.target.id === 'club') cur.club = e.target.value; });
@@ -634,7 +633,7 @@ document.addEventListener('click', e => {
     const prev = hs[hs.length - 2]; if (prev) { delete prev.endLat; delete prev.endLon; delete prev.yards; }
     saveRound(cur.r); return drawPanel();
   }
-  if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; go('#/'); } return; }
+  if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; $('#sheet').hidden = true; go('#/'); } return; }
   if (t.id === 'finish') { cur.r.finishedAt = new Date().toISOString(); saveRound(cur.r); return showCard(cur.r, true); }
   if (t.id === 'back') return go(location.hash.startsWith('#/round/') ? '#/rounds' : '#/');
   if (t.id === 'gear') return showSettings();
@@ -682,7 +681,8 @@ function showCard(r, done) {
     <p style="margin:-6px 0 12px;color:var(--mute)">${esc(s.c.short)} · ${esc(tee.name)} · ${esc(r.date)} · <b style="color:var(--ink)">${s.strokes} (${s.strokes - s.par > 0 ? '+' : ''}${s.strokes - s.par})</b> · ${putts} putts${fwH.length ? ` · ${fwH.filter(([, h]) => h.fairway === 'hit').length}/${fwH.length} fairways` : ''}</p>
     ${r.tangent?.sg ? `<p class="note" style="margin:-4px 0 12px">Strokes gained vs ${esc(r.tangent.benchmark || '20 handicap')} (Tangent): ${[['Drive', 'driving'], ['Approach', 'approach'], ['Short', 'short'], ['Putt', 'putting'], ['Total', 'total']].map(([l, k]) => `${l} <b style="color:${r.tangent.sg[k] >= 0 ? 'var(--fair)' : '#d33'}">${r.tangent.sg[k] > 0 ? '+' : ''}${r.tangent.sg[k].toFixed(1)}</b>`).join(' · ')}</p>` : ''}
     <div class="scroll">${half([1, 2, 3, 4, 5, 6, 7, 8, 9])}</div><div class="scroll" style="margin-top:10px">${half([10, 11, 12, 13, 14, 15, 16, 17, 18])}</div>
-    <div class="toggles" style="margin-top:14px">${r.finishedAt ? `<button class="btn ghost" data-go="#/play/${esc(r.id)}/1" style="flex:1">Edit holes</button>` : ''}<button class="btn" data-go="#/" style="flex:1">Home</button></div>`);
+    <div class="toggles" style="margin-top:14px">${r.finishedAt ? `<button class="btn ghost" data-go="#/play/${esc(r.id)}/1" style="flex:1">Edit holes</button>` : ''}<button class="btn" data-go="#/" style="flex:1">Home</button></div>
+    ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}`);
   $('#sheet').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', closeSheet));
 }
 
