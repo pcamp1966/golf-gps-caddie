@@ -59,9 +59,116 @@ function startGPS() {
   try { const f = localStorage.getItem('caddie:fakegps'); if (f) { me = JSON.parse(f); meAcc = 4; return; } } catch {}
   if (gpsWatch != null || !navigator.geolocation) return;
   gpsWatch = navigator.geolocation.watchPosition(p => {
-    me = [p.coords.latitude, p.coords.longitude]; meAcc = p.coords.accuracy; if (cur.hole) drawHole();
+    me = [p.coords.latitude, p.coords.longitude]; meAcc = p.coords.accuracy; autoTrack(me, meAcc, p.timestamp || Date.now()); if (cur.hole) drawHole();
   }, e => { me = null; meAcc = e.message; if (cur.hole) drawHole(); }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
+
+
+// ---------- automatic shot detection ----------
+// A shot = standing still at a spot for a while (addressing the ball), then walking off.
+// Runs only while the hole view is open with GPS on the course (web apps stop when the phone locks).
+const autoOn = () => localStorage.getItem('caddie:auto') !== 'off';
+const awakeOn = () => localStorage.getItem('caddie:awake') !== 'off';
+const STOP_R = 10, LEAVE_R = 22, STOP_S = 15;
+let stopSt = null;
+function inPoly(p, poly) {
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i], [yj, xj] = poly[j];
+    if ((xi > p[1]) !== (xj > p[1]) && p[0] < (yj - yi) * (p[1] - xi) / (xj - xi) + yi) ins = !ins;
+  }
+  return ins;
+}
+const onGreen = (p, hole) => inPoly(p, hole.green.poly) || dist(p, hole.green.middle) < 12;
+function nearLine(p, hole) {
+  let best = Infinity;
+  const L = hole.line, { fwd } = frame(L[0], L[L.length - 1], false), q = fwd(p);
+  for (let i = 0; i < L.length - 1; i++) {
+    const a = fwd(L[i]), b = fwd(L[i + 1]), dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy));
+  }
+  return best;
+}
+function autoTrack(p, acc, t) {
+  if (!autoOn() || !cur.hole || !cur.r || cur.r.finishedAt || !(acc <= 25)) return;
+  if (dist(p, cur.hole.green.middle) > 1200) return;
+  const { r, c, n, hole } = cur;
+  // Reaching the green closes off the last shot's distance.
+  if (onGreen(p, hole)) {
+    const hs = holeShots(r, n), last = hs[hs.length - 1];
+    if (last && last.endLat == null) { endShot(last, hole.green.middle, true); saveRound(r); drawPanel(); }
+  }
+  if (!stopSt) { stopSt = { c: p, t0: t, t, k: 1 }; return; }
+  const d = dist(p, stopSt.c);
+  if (d <= STOP_R) {
+    stopSt.k++; stopSt.c = [stopSt.c[0] + (p[0] - stopSt.c[0]) / stopSt.k, stopSt.c[1] + (p[1] - stopSt.c[1]) / stopSt.k]; stopSt.t = t;
+    // Standing on the next tee: move to that hole.
+    if (n < 18 && !stopSt.adv && (t - stopSt.t0) / 1000 >= 8) {
+      const nt = teePoint(c.holes[n], cur.tee.m[n]);
+      if (dist(stopSt.c, nt) < 30 && dist(stopSt.c, hole.green.middle) > 50) { stopSt.adv = true; go(`#/play/${r.id}/${n + 1}`); }
+    }
+    return;
+  }
+  // Not stopped long enough yet: still walking, so re-anchor here. Once stopped, only a clear move ends it (GPS jitters).
+  if ((stopSt.t - stopSt.t0) / 1000 < STOP_S) { stopSt = { c: p, t0: t, t, k: 1 }; return; }
+  if (d < LEAVE_R) return;
+  const st = stopSt; stopSt = { c: p, t0: t, t, k: 1 };
+  if ((st.t - st.t0) / 1000 >= STOP_S) autoShot(st.c);
+}
+const holeShots = (r, n) => (r.shots || []).filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
+function endShot(x, p, green) {
+  x.endLat = +p[0].toFixed(6); x.endLon = +p[1].toFixed(6);
+  x.yards = Math.round(dist([x.lat, x.lon], p) * 1.09361);
+  if (green) x.endLie = 'Green';
+  if (x.auto && !x.clubSet) {
+    // Re-guess from how far it actually went, wind adjusted.
+    const a = [x.lat, x.lon], m = playsLike(dist(a, p), windRel(x.wind, a, p));
+    const b = profile().bag.find(b => b.id === nearestClub(m, x.n > 1 || !(cur.tee?.par[x.hole - 1] > 3)));
+    if (b) { x.club = b.id; x.clubName = b.name; }
+  }
+}
+function nearestClub(m, offTee) {
+  const bag = profile().bag.filter(b => b.id !== 'putter' && !(offTee && b.id === 'driver') && carryOf(b) > 0);
+  let best = null, bd = Infinity;
+  for (const b of bag) { const d = Math.abs(carryOf(b) - m); if (d < bd) { bd = d; best = b.id; } }
+  return best;
+}
+function autoShot(p) {
+  const { r, n, hole, c } = cur;
+  if (onGreen(p, hole) || nearLine(p, hole) > 70) return;
+  const hs = holeShots(r, n), last = hs[hs.length - 1];
+  if (hs.some(x => dist([x.lat, x.lon], p) < 15)) return;
+  const nearTee = dist(p, cur.teeP || hole.tee) < 35;
+  // Waiting on the tee then hitting: keep one tee shot, at the latest spot.
+  if (nearTee && last && last.n === 1 && last.auto && hs.length === 1) { last.lat = +p[0].toFixed(6); last.lon = +p[1].toFixed(6); saveRound(r); return; }
+  if (!hs.length && !nearTee && dist(p, hole.green.middle) > dist(cur.teeP || hole.tee, hole.green.middle) - 20) return;
+  if (last && last.endLat == null) endShot(last, p);
+  const w = getWind(c), offTee = hs.length > 0 || !nearTee;
+  const pre = cur.club || cur.sugg || nearestClub(playsLike(dist(p, hole.green.middle), windRel(w, p, hole.green.middle)), offTee);
+  const club = profile().bag.find(b => b.id === pre);
+  r.shots = r.shots || [];
+  r.shots.push({ source: 'caddie', auto: true, clubSet: !!cur.club, hole: n, n: hs.length + 1, club: club?.id || null, clubName: club?.name || '?', lat: +p[0].toFixed(6), lon: +p[1].toFixed(6),
+    at: new Date().toISOString(), gps: true, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(p, hole.green.middle) * 1.09361),
+    wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
+  const h = r.holes[n] = { ...(r.holes[n] || {}) };
+  if ((h.strokes || 0) < hs.length + 1 + (h.putts || 0)) h.strokes = hs.length + 1 + (h.putts || 0);
+  cur.club = null;
+  saveRound(r); drawPanel();
+  toast(`Shot ${hs.length + 1} logged · ${club?.name || 'club?'}`);
+}
+function toast(t) {
+  let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3500);
+}
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && awakeOn() && 'wakeLock' in navigator && !document.hidden) { if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } }
+    else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(!!cur.hole && !cur.r?.finishedAt); });
 
 const cur = {};
 function render() {
@@ -71,6 +178,7 @@ function render() {
   document.body.className = tab === 'hole' ? 'on-hole' : 'light';
   $('#back').hidden = !['play', 'round'].includes(parts[0]);
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  if (parts[0] !== 'play') keepAwake(false);
   if (parts[0] === 'play') return renderHole(parts[1], +parts[2] || 1);
   if (parts[0] === 'rounds') return renderRounds();
   if (parts[0] === 'round') return renderRound(parts[1]);
@@ -437,7 +545,7 @@ function renderHole(roundId, n) {
   </section>`;
   $('#prev').onclick = () => go(`#/play/${r.id}/${n === 1 ? 18 : n - 1}`);
   $('#next').onclick = () => go(`#/play/${r.id}/${n === 18 ? 1 : n + 1}`);
-  drawHole(); drawPanel(); startGPS();
+  drawHole(); drawPanel(); startGPS(); keepAwake(!r.finishedAt);
 }
 
 function teePoint(hole, teeM) {
@@ -526,7 +634,7 @@ function learned() {
   for (const r of rounds) {
     const c = COURSES[r.courseId], shots = (r.shots || []).slice().sort((a, b) => a.hole - b.hole || a.n - b.n);
     shots.forEach((x, i) => {
-      if (x.putt || x.penalties || !x.club) return;
+      if (x.putt || x.penalties || !x.club || (x.auto && !x.clubSet)) return;
       const id = clubId(x.club); if (!id || id === 'putter') return;
       if (x.lie && !['Tee', 'Fairway', 'Rough'].includes(x.lie)) return;
       const nx = shots[i + 1]?.hole === x.hole ? shots[i + 1] : null;
@@ -598,7 +706,8 @@ function drawPanel() {
       const want = cur.club || cur.sugg, pick = want && clubs.some(b => b.id === want) ? want : null;
       return `<div class="logrow"><select id="club" aria-label="Club"><option value="">Club…</option>${clubs.map(b => `<option value="${esc(b.id)}" ${pick === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
         <button class="btn" id="logshot">Log shot ${hs.length + 1}</button>${hs.length ? `<button class="chip" id="undoshot" aria-label="Undo last shot">Undo</button>` : ''}</div>
-        ${hs.length ? `<p class="note logged" id="lognote">${hs.map(x => `${x.n}. ${esc(x.clubName)}${x.yards ? ' ' + fmt(x.yards * YD) + unit() : ''}`).join(' · ')}</p>` : `<p class="note logged" id="lognote">${cur.near ? '' : 'Off course: tap where your ball is before each later shot.'}</p>`}`;
+        ${hs.length ? `<div class="shots">${hs.map(x => `<button class="chip shot ${x.auto && !x.clubSet ? 'guess' : ''}" data-shot="${x.n}">${x.n}. ${esc(x.clubName)}${x.auto && !x.clubSet ? '?' : ''}${x.yards ? ' · ' + fmt(x.yards * YD) + unit() : ''}</button>`).join('')}${hs.some(x => x.auto && !x.clubSet) ? `<button class="chip ok" id="clubsok">Clubs right ✓</button>` : ''}</div>` : ''}
+        <p class="note logged" id="lognote">${hs.length ? '' : cur.near ? (autoOn() ? 'Auto shots on: stand at your ball, hit, walk on. Tap a shot to fix the club.' : '') : 'Off course: tap where your ball is before each later shot.'}</p>`;
     })()}
     <div class="foot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'}) · vs 90: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span>
       ${s.n >= 9 && !r.finishedAt ? `<button class="btn sm" id="finish">Finish</button>` : ''}<button class="btn ghost sm" id="cardBtn">Card</button></div>
@@ -627,6 +736,27 @@ document.addEventListener('click', e => {
   if (ds.fw && cur.r) { const h = cur.r.holes[cur.n] = { ...(cur.r.holes[cur.n] || {}) }; h.fairway = h.fairway === ds.fw ? null : ds.fw; saveRound(cur.r); return drawPanel(); }
   if (t.id === 'cardBtn') return showCard(cur.r);
   if (t.id === 'logshot' && cur.r) return logShot();
+  if (t.id === 'clubsok' && cur.r) { holeShots(cur.r, cur.n).forEach(x => { if (x.auto) x.clubSet = true; }); saveRound(cur.r); return drawPanel(); }
+  if (ds.shot && cur.r) return shotSheet(+ds.shot);
+  if (ds.setclub && cur.r) {
+    const [k, id] = ds.setclub.split(':'), x = holeShots(cur.r, cur.n).find(y => y.n === +k), b = profile().bag.find(b => b.id === id);
+    if (x && b) { x.club = b.id; x.clubName = b.name; x.clubSet = true; saveRound(cur.r); }
+    return closeSheet();
+  }
+  if (ds.delshot && cur.r) {
+    const hs = holeShots(cur.r, cur.n), i = hs.findIndex(y => y.n === +ds.delshot); if (i < 0) return closeSheet();
+    const x = hs[i], prev = hs[i - 1], next = hs[i + 1];
+    cur.r.shots = cur.r.shots.filter(y => y !== x);
+    if (prev) { if (next) endShot(prev, [next.lat, next.lon]); else { delete prev.endLat; delete prev.endLon; delete prev.yards; delete prev.endLie; } }
+    hs.slice(i + 1).forEach(y => y.n--);
+    const h = cur.r.holes[cur.n]; if (h?.strokes) h.strokes = Math.max(hs.length - 1 + (h.putts || 0), h.strokes - 1);
+    saveRound(cur.r); return closeSheet();
+  }
+  if (t.id === 'autoT' || t.id === 'awakeT') {
+    const k = t.id === 'autoT' ? 'caddie:auto' : 'caddie:awake', on = localStorage.getItem(k) === 'off';
+    localStorage.setItem(k, on ? 'on' : 'off'); t.classList.toggle('on', on); t.setAttribute('aria-pressed', on);
+    if (t.id === 'awakeT') keepAwake(on && !!cur.hole); return;
+  }
   if (t.id === 'undoshot' && cur.r) {
     const hs = cur.r.shots.filter(x => x.hole === cur.n && x.source === 'caddie'), last = hs[hs.length - 1];
     cur.r.shots = cur.r.shots.filter(x => x !== last);
@@ -649,9 +779,9 @@ function logShot() {
   const start = cur.near ? me : cur.tap || (hs.length ? null : cur.teeP);
   if (!start) return note('Tap the map where your ball is, then log the shot.');
   const prev = hs[hs.length - 1];
-  if (prev) { prev.endLat = start[0]; prev.endLon = start[1]; prev.yards = Math.round(dist([prev.lat, prev.lon], start) * 1.09361); }
+  if (prev) endShot(prev, start);
   const w = getWind(cur.c);
-  r.shots.push({ source: 'caddie', hole: n, n: hs.length + 1, club: club.id, clubName: club.name, lat: +start[0].toFixed(6), lon: +start[1].toFixed(6),
+  r.shots.push({ source: 'caddie', clubSet: true, hole: n, n: hs.length + 1, club: club.id, clubName: club.name, lat: +start[0].toFixed(6), lon: +start[1].toFixed(6),
     at: new Date().toISOString(), gps: !!cur.near, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
     wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
   const h = r.holes[n] = { ...(r.holes[n] || {}) };
@@ -661,6 +791,13 @@ function logShot() {
 }
 
 // ---------- sheets ----------
+function shotSheet(k) {
+  const x = holeShots(cur.r, cur.n).find(y => y.n === k); if (!x) return;
+  sheet(`<button class="icon close" aria-label="Close">×</button><h2>Shot ${k}${x.yards ? ` · ${fmt(x.yards * YD)}${unit()}` : ''}</h2>
+    <p class="note" style="margin:-6px 0 10px">${x.auto ? (x.clubSet ? 'Logged automatically.' : 'Logged automatically. The club is a guess from distance and wind, pick the one you hit.') : 'Logged by you.'}</p>
+    <div class="clubgrid">${profile().bag.filter(b => b.id !== 'putter').map(b => `<button class="chip ${x.club === b.id ? 'on' : ''}" data-setclub="${k}:${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div>
+    <button class="discard" data-delshot="${k}">Not a shot, remove it</button>`);
+}
 function sheet(html) { const s = $('#sheet'); s.innerHTML = `<div class="s" role="dialog" aria-modal="true">${html}</div>`; s.hidden = false; }
 function closeSheet() { $('#sheet').hidden = true; if (cur.r) drawPanel(); }
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
@@ -702,7 +839,10 @@ function showSettings() {
       <div class="field"><label for="units">Distances</label><select id="units"><option value="m">Metres</option><option value="yd">Yards</option></select></div>
       <div class="field"><label for="hcp">Handicap index</label><input id="hcp" type="number" step="0.1" inputmode="decimal" value="${p.handicap ?? ''}"></div>
     </div>
-    <h3 style="margin:10px 0 8px">Your bag · carry (${unit()})</h3>
+    <h3 style="margin:10px 0 8px">On the course</h3>
+    <div class="toggles"><button class="chip ${autoOn() ? 'on' : ''}" id="autoT" aria-pressed="${autoOn()}">Auto-detect shots</button><button class="chip ${awakeOn() ? 'on' : ''}" id="awakeT" aria-pressed="${awakeOn()}">Keep screen awake</button></div>
+    <p class="note">Auto-detect logs a shot when you stand still at your ball for 15 seconds, then walk off, and moves to the next hole when you stop on its tee. It only works with the app open, so keep the screen awake (uses more battery). These settings are for this phone only.</p>
+    <h3 style="margin:16px 0 8px">Your bag · carry (${unit()})</h3>
     <div class="bag"><small>Club</small><small>Your carry</small><small>From shots</small>${p.bag.map(b => { const l = learned()[b.id]; return `<input data-bn="${esc(b.id)}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${esc(b.id)}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry"><span class="lrn">${l ? `${fmt(l.m)} <small>(${l.n})</small>` : '–'}</span>`; }).join('')}</div>
     <p class="note">“From shots” is a solid strike from your Tangent and logged shots (the 65th percentile, so mishits and layups don't drag it down). Club suggestions use it once a club has 5 shots, otherwise your carry.</p>
     <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}
