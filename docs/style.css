@@ -285,3 +285,15 @@ body.light .toggles{gap:10px}
 .foot span{flex:1}.foot b{color:var(--ink)}
 .btn.sm{min-height:36px;padding:0 14px;font-size:14px;border-radius:10px}
 #sheet .discard{margin-top:14px}
+/* bigger score and putts */
+.hole .step label{font-size:14px;font-weight:700}
+.hole .step button{width:52px;height:52px;font-size:28px}
+.hole .step .v{font-size:34px;font-weight:800}
+.hole .shots{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.hole .chip.shot.guess{border-style:dashed}
+.hole .chip.ok{background:#e8f3ec;border-color:#0d3b2c;color:#0d3b2c}
+.dist .plays em{font-size:17px}
+.clubgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.clubgrid .chip{justify-content:center;min-height:44px}
+#toast{position:fixed;left:50%;top:calc(136px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;background:#0d3b2c;color:#fff;font-weight:600;padding:10px 16px;border-radius:999px;box-shadow:0 4px 16px #0004;transition:.25s;pointer-events:none;z-index:50}
+#toast.on{opacity:1;transform:translate(-50%,0)}
