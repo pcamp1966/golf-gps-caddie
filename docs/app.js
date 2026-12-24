@@ -823,7 +823,7 @@ function showCard(r, done) {
   $('#sheet').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', closeSheet));
 }
 
-let settingsSub = null, settingsT = null;
+let settingsSub = null, settingsT = null, bagMsg = '';
 function showSettings() {
   const p = profile();
   const syncHtml = !Store.configured
@@ -845,6 +845,7 @@ function showSettings() {
     <h3 style="margin:16px 0 8px">Your bag · carry (${unit()})</h3>
     <div class="bag"><small>Club</small><small>Your carry</small><small>From shots</small>${p.bag.map(b => { const l = learned()[b.id]; return `<input data-bn="${esc(b.id)}" value="${esc(b.name)}" aria-label="Club name"><input data-bc="${esc(b.id)}" type="number" inputmode="numeric" value="${b.carry ? fmt(b.carry) : ''}" aria-label="Carry"><span class="lrn">${l ? `${fmt(l.m)} <small>(${l.n})</small>` : '–'}</span>`; }).join('')}</div>
     <p class="note">“From shots” is a solid strike from your Tangent and logged shots (the 65th percentile, so mishits and layups don't drag it down). Club suggestions use it once a club has 5 shots, otherwise your carry.</p>
+    ${Store.user ? `<button class="btn ghost" id="pushbag" style="margin-top:6px">Use this bag on all my devices</button><p class="note" id="bagmsg">${esc(bagMsg)}</p>` : ''}
     <h3 style="margin:16px 0 8px">Sync</h3>${syncHtml}
     <h3 style="margin:16px 0 8px">Move rounds between devices</h3>
     <p class="note">Save your rounds to a file, then import that file on another device or browser. Rounds already there are kept.</p>
@@ -863,7 +864,7 @@ function showSettings() {
     else return;
     const now = Date.now(); q._t = { ...(before._t || {}) };
     let changed = false;
-    for (const f of PROFILE_FIELDS) if (JSON.stringify(before[f]) !== JSON.stringify(q[f])) { q._t[f] = now; changed = true; }
+    for (const f of PROFILE_FIELDS) if (JSON.stringify(before[f]) !== JSON.stringify(q[f])) { q._t[f] = Math.max(now, (q._t[f] || 0) + 1); changed = true; }
     if (changed) setProfile(q);
   };
   $('#sheet').querySelectorAll('input,select').forEach(el => el.addEventListener('change', () => { upd(el); if (el.id === 'units') showSettings(); }));
@@ -880,6 +881,15 @@ function showSettings() {
   $('#verify')?.addEventListener('click', async () => { try { await Store.verify($('#em').value.trim(), $('#code').value.trim()); showSettings(); } catch (e) { msg(e.message); } });
   $('#signout')?.addEventListener('click', async () => { await Store.signOut(); showSettings(); });
   $('#syncnow')?.addEventListener('click', () => Store.sync());
+  // Re-stamp the bag as newer than any edit this device has seen, so it wins on every device, whatever older edit times say.
+  $('#pushbag')?.addEventListener('click', async () => {
+    const q = profile(); q._t = { ...(q._t || {}), bag: Math.max(Date.now(), (q._t?.bag || 0) + 1) }; setProfile(q);
+    await Store.sync();
+    if (Store.status === 'syncing') { await new Promise(r => setTimeout(r, 1500)); await Store.sync(); }
+    bagMsg = Store.status === 'synced' ? 'Sent. On your other device open Settings and tap Sync now.' : 'Could not sync just now. Try again when you have signal.';
+    const m = $('#bagmsg'); if (m) m.textContent = bagMsg;
+    setTimeout(() => { bagMsg = ''; }, 10000);
+  });
   const io = t => { $('#iomsg').textContent = t; };
   $('#exportRounds').addEventListener('click', () => {
     const rounds = Store.list('rounds/').map(({ path, ...r }) => r);
