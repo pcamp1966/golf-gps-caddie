@@ -708,13 +708,15 @@ function drawHole() {
   const wind = getWind(c), rel = windRel(wind, from, g.middle), pl = playsLike(dist(from, g.middle), rel);
   const offTee = (cur.r?.shots || []).some(x => x.hole === cur.n && x.source === 'caddie') || (near && dist(me, teeP) > 40);
   cur.offTee = offTee;
-  const sname = suggest(pl, offTee).replace(/\+$/, ''); cur.sugg = profile().bag.find(b => b.name === sname)?.id || null;
+  const pin = cur.r?.holes?.[cur.n]?.pin || null, ap = approach(from, g, wind, offTee, pin);
+  const sname = suggest(pl, offTee).replace(/\+$/, ''); cur.sugg = ap ? ap.mid.id : profile().bag.find(b => b.name === sname)?.id || null;
+  const target = pinPoint(g, pin), [px, py] = fwd(target);
   let tapSvg = '', tapHtml = '';
   if (tap) {
     const [tx, ty] = fwd(tap);
-    tapSvg = `<line x1="${ux}" y1="${uy}" x2="${tx}" y2="${ty}" stroke="#fff" stroke-width="1.6"/><line x1="${tx}" y1="${ty}" x2="${mx}" y2="${my}" stroke="#fff" stroke-width="1.6" stroke-dasharray="4 3"/><circle cx="${tx}" cy="${ty}" r="5" fill="#fff" stroke="#000" stroke-width="1.5"/>`;
-    const a = dist(from, tap), b = dist(tap, g.middle), club = suggest(playsLike(a, windRel(wind, from, tap)), offTee);
-    tapHtml = `<div class="tapinfo">To here <b>${fmt(a)}</b> · then <b>${fmt(b)}</b> to pin${club ? ` · ${esc(club)}` : ''}</div>`;
+    tapSvg = `<line x1="${ux}" y1="${uy}" x2="${tx}" y2="${ty}" stroke="#fff" stroke-width="1.6"/><line x1="${tx}" y1="${ty}" x2="${px}" y2="${py}" stroke="#fff" stroke-width="1.6" stroke-dasharray="4 3"/><circle cx="${tx}" cy="${ty}" r="5" fill="#fff" stroke="#000" stroke-width="1.5"/>`;
+    const a = dist(from, tap), b = dist(tap, target), club = suggest(playsLike(a, windRel(wind, from, tap)), offTee);
+    tapHtml = `<div class="tapinfo">To here <b>${fmt(a)}</b> · then <b>${fmt(b)}</b> to ${pin ? pin + ' pin' : 'middle'}${club ? ` · ${esc(club)}` : ''}</div>`;
   }
   map.innerHTML = `<svg id="svg" viewBox="${x0} ${y0} ${vw} ${vh}" preserveAspectRatio="xMidYMid meet">
     ${P(f.course, '#3b7d58')}${P(f.fairway, 'var(--fair)')}${P(f.water, 'var(--water)')}
@@ -722,15 +724,20 @@ function drawHole() {
     <polyline points="${pts(hole.line, fwd)}" fill="none" stroke="#ffffffaa" stroke-width="1.4" stroke-dasharray="5 4"/>
     <line x1="${fx}" y1="${fy}" x2="${bx}" y2="${by}" stroke="#0d3b2c" stroke-width="1"/>
     <circle cx="${fx}" cy="${fy}" r="2.2" fill="#0d3b2c"/><circle cx="${bx}" cy="${by}" r="2.2" fill="#0d3b2c"/>
-    <line x1="${mx}" y1="${my}" x2="${mx}" y2="${my - 14}" stroke="#fff" stroke-width="1.4"/><path d="M${mx} ${my - 14}l9 3-9 3z" fill="var(--hot)"/>
+    <circle cx="${mx}" cy="${my}" r="3.4" fill="var(--acc)" stroke="#0d3b2c" stroke-width="1"/>
+    ${pin ? `<line x1="${px}" y1="${py}" x2="${px}" y2="${py - 14}" stroke="#fff" stroke-width="1.4"/><path d="M${px} ${py - 14}l9 3-9 3z" fill="var(--hot)"/>` : ''}
     ${near ? `<circle cx="${ux}" cy="${uy}" r="${Math.min(30, meAcc || 5)}" fill="#4aa3d633"/><circle cx="${ux}" cy="${uy}" r="5" fill="#2f8cff" stroke="#fff" stroke-width="2"/>` : ''}
     ${near ? '' : (() => { const [a, b] = fwd(teeP); return `<rect x="${a - 4}" y="${b - 3}" width="8" height="6" rx="1.5" fill="${cur.tee.color}" stroke="#000" stroke-width="1"/>`; })()}
     ${tapSvg}
   </svg>
   <div class="dist"><div><span>Back</span><b>${fmt(dist(from, g.back))}</b></div><div class="mid"><span>Middle</span><b>${fmt(dist(from, g.middle))}</b></div><div><span>Front</span><b>${fmt(dist(from, g.front))}</b></div>
-    <div class="plays"><span>Plays</span><b>${fmt(pl)}</b><em>${esc(suggest(pl, offTee))}</em></div></div>
+    <div class="plays"><span>Plays</span><b>${fmt(pl)}</b><em>${esc(ap ? ap.mid.name : suggest(pl, offTee))}</em>${ap ? approachHtml(ap, pin) : ''}</div></div>
   ${wind ? `<div class="wind" title="Wind from ${wind.dir}°, gusts ${wind.gust} km/h"><i style="transform:rotate(${(wind.dir + 180 - bearing(hole.tee, g.middle) + 360) % 360}deg)">↑</i><b>${wind.kmh}</b><small>km/h${wind.gust > wind.kmh + 5 ? ` · gusts ${wind.gust}` : ''}<br>${windText(rel)}</small></div>` : ''}
+  <div class="pinsel" role="group" aria-label="Pin position"><span>Pin</span>${PINS.slice().reverse().map(k => `<button data-pin="${k}" aria-pressed="${pin === k}" class="${pin === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
   <div class="gps ${near ? 'ok' : 'off'}">${near ? `GPS ±${Math.round(meAcc)}m` : me ? 'Off course · from tee' : 'From tee'}</div>${tapHtml}`;
+  // GPS moves the suggestion; keep the club picker in step until one is picked by hand.
+  const sel = $('#club');
+  if (sel && !cur.club && cur.sugg && document.activeElement !== sel && [...sel.options].some(o => o.value === cur.sugg)) sel.value = cur.sugg;
   const svg = $('#svg');
   svg.onclick = e => {
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
@@ -789,6 +796,39 @@ function suggest(m, offTee = false) {
   const b = bag.find(x => x.c >= m - 4);
   return b ? b.name : bag.length ? bag[bag.length - 1].name + '+' : '';
 }
+// ---------- approach: play for the middle of the green ----------
+const PINS = ['front', 'middle', 'back'];
+// A front or back pin sits in the centre of that third of the green.
+function pinPoint(g, pin) {
+  const end = pin === 'front' ? g.front : pin === 'back' ? g.back : null;
+  return end ? g.middle.map((v, i) => v + (end[i] - v) * 2 / 3) : g.middle;
+}
+// The club that finishes closest to the target. Short counts 1.5x because most misses are short.
+// Skips a club whose shots go no further than a more lofted one's (a hybrid mostly used for punch-outs).
+function closestClub(m, offTee) {
+  const l = learned(), n5 = b => l[b.id]?.n >= 5;
+  const cost = b => b.c >= m ? b.c - m : (m - b.c) * 1.5;
+  const bag = profile().bag.filter(b => b.id !== 'putter' && !(offTee && b.id === 'driver')).map(b => ({ ...b, c: carryOf(b) })).filter(b => b.c > 0);
+  const ok = bag.filter(b => !n5(b) || !bag.some(x => n5(x) && x.carry < b.carry && x.c >= b.c));
+  return ok.sort((a, b) => cost(a) - cost(b))[0] || null;
+}
+// Null when the green is out of range, or so close that no full swing fits.
+function approach(from, g, wind, offTee, pin) {
+  const plays = q => playsLike(dist(from, q), windRel(wind, from, q));
+  const m = plays(g.middle), mid = closestClub(m, offTee);
+  if (!mid || mid.c < m - 10 || mid.c > m + 15) return null;
+  const front = plays(g.front) - m, back = plays(g.back) - m, pinAt = plays(pinPoint(g, pin)) - m;
+  const at = b => { const d = b.c - m; return { id: b.id, name: b.name, d, putt: Math.abs(d - pinAt), on: d >= front && d <= back, spare: Math.min(d - front, back - d) }; };
+  const pc = pin && pin !== 'middle' ? closestClub(m + pinAt, offTee) : null;
+  return { mid: at(mid), pin: pc && pc.id !== mid.id ? at(pc) : null };
+}
+function approachHtml(ap, pin) {
+  const len = v => fmt(Math.abs(v)) + unit(), { mid, pin: pc } = ap;
+  const where = Math.abs(mid.d) < 3 ? 'Solid hit: middle' : `Solid hit: ${len(mid.d)} ${mid.d > 0 ? 'past' : 'short of'} middle`;
+  if (!pin || pin === 'middle') return `<small>${where}</small>`;
+  const edge = !pc ? '' : !pc.on ? `misses ${pc.d > 0 ? 'long' : 'short'}` : `${len(pc.spare)} from the ${pc.d > 0 ? 'back' : 'front'} edge`;
+  return `<small>${where}, about ${len(mid.putt)} to the pin</small>${pc ? `<small class="alt">At the pin: <b>${esc(pc.name)}</b>, ${edge}</small>` : ''}`;
+}
 const bearing = (a, b) => { const y = Math.sin((b[1] - a[1]) * rad) * Math.cos(b[0] * rad), x = Math.cos(a[0] * rad) * Math.sin(b[0] * rad) - Math.sin(a[0] * rad) * Math.cos(b[0] * rad) * Math.cos((b[1] - a[1]) * rad); return (Math.atan2(y, x) / rad + 360) % 360; };
 const windCache = {};
 function getWind(c) {
@@ -841,6 +881,15 @@ function drawPanel() {
     ${cur.hole.flags?.length ? `<p class="note">⚠ ${esc(cur.hole.flags.join('; '))}</p>` : ''}`;
 }
 
+// The map redraws on every GPS fix, which can swallow a click, so pin buttons act on press. detail 0 is a keyboard click.
+const setPin = e => {
+  const k = e.target.closest?.('[data-pin]')?.dataset.pin; if (!k || !cur.r || (e.type === 'click' && e.detail)) return;
+  const h = cur.r.holes[cur.n] = { ...(cur.r.holes[cur.n] || {}) };
+  if (h.pin === k) delete h.pin; else h.pin = k;
+  saveRound(cur.r); drawHole(); drawPanel();
+};
+document.addEventListener('pointerdown', setPin);
+document.addEventListener('click', setPin);
 document.addEventListener('change', e => { if (e.target.id === 'club') cur.club = e.target.value; });
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
