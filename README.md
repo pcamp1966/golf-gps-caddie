@@ -4,7 +4,7 @@ Personal golf GPS + stats web app (installable on iPhone home screen). Served fr
 
 ## Data model (documents, synced via Supabase `golf_docs`)
 - `profile` — units, handicap, bag `[{id,name,carry}]`, preferred tee per course
-- `rounds/<id>` — `{courseId, teeId, date, startedAt, finishedAt, currentHole, holes:{n:{strokes,putts,fairway,penalties}}, shots:[]}`
+- `rounds/<id>` — `{courseId, teeId, date, startedAt, finishedAt, currentHole, holes:{n:{strokes,putts,fairway,penalties,pin}}, shots:[]}`
   - `shots` is reserved for Step 2: `{hole, seq, club, lie, from:[lat,lon], to:[lat,lon], distToPinBefore, penalty}` feeds strokes gained.
 
 ## Course data
