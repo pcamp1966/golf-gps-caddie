@@ -313,3 +313,21 @@ body.light .toggles{gap:10px}
 .moments h4{margin:12px 0 0;font-size:14px}.moments ul{gap:0;margin-top:2px}
 .moments li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #eef2ec;font-size:14.5px}
 .moments li small{display:block;color:var(--mute);font-size:13px}.moments li b{font:800 17px "Inter Tight",sans-serif}
+/* approach advice and pin position */
+.dist{max-width:178px;justify-items:start}
+.dist .plays small{width:100%;font-size:12px;line-height:1.3;color:#46564d}
+.dist .plays .alt{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.dist .plays .alt b{font:700 12px Inter,sans-serif}
+.pinsel{position:absolute;right:10px;top:92px;display:grid;gap:2px;padding:3px;background:#0d3b2ccc;border-radius:12px;text-align:center}
+.pinsel span{font-size:12px;color:#cfe3d8}
+.pinsel button{min-height:40px;padding:0 10px;border-radius:9px;font-size:13px;font-weight:600;color:#fff}
+.pinsel button.on{background:var(--hot);color:#1b0b08}
+/* gps state, toast action, close button that stays in reach */
+.gps{color:#fff;max-width:60%;text-align:right}
+.gps.old{background:#ffcc33;color:#1b1500}.gps.old::before{content:"● "}
+.map.stale .dist .mid b{opacity:.55}
+#toast.act{pointer-events:auto;border-radius:16px;display:flex;align-items:center;gap:12px;white-space:nowrap;padding:6px 6px 6px 16px}
+#toast:not(.on){pointer-events:none}
+#toast button{min-height:44px;padding:0 14px;border-radius:11px;background:var(--acc);color:#1b1500;font-weight:700}
+#sheet .close{position:sticky;top:0;z-index:2}
+#toast{z-index:15}
