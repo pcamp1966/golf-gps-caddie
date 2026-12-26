@@ -51,18 +51,50 @@ function frame(origin, toward, rotate = true) {
 const pts = (poly, f) => poly.map(p => f(p).map(v => v.toFixed(1)).join(',')).join(' ');
 
 // ---------- routing ----------
-function go(h) { if (location.hash === h) render(); else location.hash = h; }
+// An open sheet owns the newest history entry, so leaving from it replaces that entry. Moving between holes replaces too:
+// the phone's back gesture then leaves the round in one step instead of walking back through every hole.
+function go(h) {
+  const wasSheet = sheetUp; if (wasSheet) hideSheet();
+  if (location.hash === h) { if (wasSheet) history.back(); return render(); }
+  const hole = /^#\/play\//;
+  if (wasSheet || (hole.test(h) && hole.test(location.hash))) location.replace(h); else location.hash = h;
+}
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
-let gpsWatch = null, me = null, meAcc = null;
+let gpsWatch = null, me = null, meAcc = null, meT = 0, gpsDenied = false, gpsStart = 0;
+const STALE_S = 30;
+const gpsAge = () => (Date.now() - meT) / 1000;
+const gpsFresh = () => !!me && gpsAge() < STALE_S * 2;
 function startGPS() {
-  try { const f = localStorage.getItem('caddie:fakegps'); if (f) { me = JSON.parse(f); meAcc = 4; return; } } catch {}
+  try { const f = localStorage.getItem('caddie:fakegps'); if (f) { me = JSON.parse(f); meAcc = 4; meT = Infinity; return; } } catch {}
   if (gpsWatch != null || !navigator.geolocation) return;
+  gpsStart = Date.now();
   gpsWatch = navigator.geolocation.watchPosition(p => {
-    me = [p.coords.latitude, p.coords.longitude]; meAcc = p.coords.accuracy; autoTrack(me, meAcc, p.timestamp || Date.now()); if (cur.hole) drawHole();
-  }, e => { me = null; meAcc = e.message; if (cur.hole) drawHole(); }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+    me = [p.coords.latitude, p.coords.longitude]; meAcc = p.coords.accuracy; meT = Date.now(); gpsDenied = false;
+    autoTrack(me, meAcc, p.timestamp || Date.now()); if (cur.hole) drawHole();
+  }, e => {
+    // A dropped signal keeps the last position. Falling back to the tee would show a wrong distance.
+    if (e.code === 1) { gpsDenied = true; me = null; stopGPS(); }
+    if (cur.hole) drawHole();
+  }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
-
+function stopGPS() { if (gpsWatch != null) navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+function restartGPS() { stopGPS(); startGPS(); }
+// Phones often stop sending positions after a lock or a call, so ask again whenever they go quiet.
+setInterval(() => {
+  if (!cur.hole || document.hidden || gpsDenied || meT === Infinity || gpsAge() < STALE_S) return;
+  if (Date.now() - gpsStart > STALE_S * 1000) restartGPS();
+  drawHole();
+}, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && cur.hole && !gpsDenied) restartGPS(); });
+function gpsLabel(near) {
+  if (gpsDenied) return ['off', 'Location is off · from tee · tap to retry'];
+  if (!me) return ['off', 'Finding GPS · from tee'];
+  if (!near) return ['off', 'Off course · from tee'];
+  const s = gpsAge();
+  if (s >= STALE_S) return ['old', `Position ${s < 90 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min'} old · tap to refresh`];
+  return ['ok', `GPS ±${Math.round(meAcc)}m`];
+}
 
 // ---------- automatic shot detection ----------
 // A shot = standing still at a spot for a while (addressing the ball), then walking off.
@@ -71,6 +103,8 @@ const autoOn = () => localStorage.getItem('caddie:auto') !== 'off';
 const awakeOn = () => localStorage.getItem('caddie:awake') !== 'off';
 const STOP_R = 10, LEAVE_R = 22, STOP_S = 15;
 let stopSt = null;
+const greened = new Set(), stay = new Set();   // holes whose green was reached; holes the player went back to
+const holeKey = (r, n) => r.id + ':' + n;
 function inPoly(p, poly) {
   let ins = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -96,6 +130,7 @@ function autoTrack(p, acc, t) {
   const { r, c, n, hole } = cur;
   // Reaching the green closes off the last shot's distance.
   if (onGreen(p, hole)) {
+    greened.add(holeKey(r, n));
     const hs = holeShots(r, n), last = hs[hs.length - 1];
     if (last && last.endLat == null) { endShot(last, hole.green.middle, true); saveRound(r); drawPanel(); }
   }
@@ -103,10 +138,15 @@ function autoTrack(p, acc, t) {
   const d = dist(p, stopSt.c);
   if (d <= STOP_R) {
     stopSt.k++; stopSt.c = [stopSt.c[0] + (p[0] - stopSt.c[0]) / stopSt.k, stopSt.c[1] + (p[1] - stopSt.c[1]) / stopSt.k]; stopSt.t = t;
-    // Standing on the next tee: move to that hole.
-    if (n < 18 && !stopSt.adv && (t - stopSt.t0) / 1000 >= 8) {
+    // Standing on the next tee: move on if this hole's green was reached, otherwise only offer it (tees often sit beside another fairway).
+    if (n < 18 && !stopSt.adv && !sheetUp && !stay.has(holeKey(r, n)) && (t - stopSt.t0) / 1000 >= 8) {
       const nt = teePoint(c.holes[n], cur.tee.m[n]);
-      if (dist(stopSt.c, nt) < 30 && dist(stopSt.c, hole.green.middle) > 50) { stopSt.adv = true; go(`#/play/${r.id}/${n + 1}`); }
+      if (dist(stopSt.c, nt) < 30 && dist(stopSt.c, hole.green.middle) > 50) {
+        stopSt.adv = true;
+        const next = () => go(`#/play/${r.id}/${n + 1}`);
+        if (greened.has(holeKey(r, n)) || r.holes[n]?.putts != null) { next(); toast(`Hole ${n + 1}`, `Back to ${n}`, () => { stay.add(holeKey(r, n)); go(`#/play/${r.id}/${n}`); }); }
+        else toast(`On the ${n + 1} tee?`, `Go to ${n + 1}`, next);
+      }
     }
     return;
   }
@@ -117,6 +157,26 @@ function autoTrack(p, acc, t) {
   if ((st.t - st.t0) / 1000 >= STOP_S) autoShot(st.c);
 }
 const holeShots = (r, n) => (r.shots || []).filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
+// Detected shots stay out of the score (ok: false) until the player counts them.
+const counted = hs => hs.filter(x => x.ok !== false);
+function raiseScore(r, n) {
+  const h = r.holes[n] = { ...(r.holes[n] || {}) }, min = counted(holeShots(r, n)).length + (h.putts || 0);
+  if ((h.strokes || 0) < min) h.strokes = min;
+}
+function removeShot(r, n, k) {
+  const hs = holeShots(r, n), i = hs.findIndex(y => y.n === k); if (i < 0) return;
+  const x = hs[i], prev = hs[i - 1], next = hs[i + 1], h = r.holes[n], was = counted(hs).length;
+  r.shots = r.shots.filter(y => y !== x);
+  if (prev) {
+    if (next) endShot(prev, [next.lat, next.lon]);
+    else if (x.endLat != null) endShot(prev, [x.endLat, x.endLon], x.endLie === 'Green');
+    else { delete prev.endLat; delete prev.endLon; delete prev.yards; delete prev.endLie; }
+  }
+  hs.slice(i + 1).forEach(y => y.n--);
+  // Only take the stroke back if the score came from the shots. A higher score was entered by hand.
+  if (x.ok !== false && h?.strokes && h.strokes <= was + (h.putts || 0)) h.strokes = h.strokes - 1 || null;
+  saveRound(r);
+}
 function endShot(x, p, green) {
   x.endLat = +p[0].toFixed(6); x.endLon = +p[1].toFixed(6);
   x.yards = Math.round(dist([x.lat, x.lon], p) * 1.09361);
@@ -148,18 +208,20 @@ function autoShot(p) {
   const pre = cur.club || cur.sugg || nearestClub(playsLike(dist(p, hole.green.middle), windRel(w, p, hole.green.middle)), offTee);
   const club = profile().bag.find(b => b.id === pre);
   r.shots = r.shots || [];
-  r.shots.push({ source: 'caddie', auto: true, clubSet: !!cur.club, hole: n, n: hs.length + 1, club: club?.id || null, clubName: club?.name || '?', lat: +p[0].toFixed(6), lon: +p[1].toFixed(6),
+  r.shots.push({ source: 'caddie', auto: true, ok: false, clubSet: !!cur.club, hole: n, n: hs.length + 1, club: club?.id || null, clubName: club?.name || '?', lat: +p[0].toFixed(6), lon: +p[1].toFixed(6),
     at: new Date().toISOString(), gps: true, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(p, hole.green.middle) * 1.09361),
     wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
-  const h = r.holes[n] = { ...(r.holes[n] || {}) };
-  if ((h.strokes || 0) < hs.length + 1 + (h.putts || 0)) h.strokes = hs.length + 1 + (h.putts || 0);
   cur.club = null;
   saveRound(r); drawPanel();
-  toast(`Shot ${hs.length + 1} logged · ${club?.name || 'club?'}`);
+  toast(`Shot ${hs.length + 1} spotted · ${club?.name || 'club?'}`);
 }
-function toast(t) {
+function toast(t, label, fn) {
   let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
-  el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3500);
+  el.textContent = t; el.classList.toggle('act', !!fn);
+  if (fn) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { el.classList.remove('on'); fn(); }; el.append(b); }
+  // On a hole it sits at the bottom of the map, clear of the distances.
+  const m = $('#map'); el.style.top = m ? m.getBoundingClientRect().bottom - (fn ? 66 : 54) + 'px' : '';
+  el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), fn ? 12000 : 3500);
 }
 let wakeLock = null;
 async function keepAwake(on) {
@@ -670,7 +732,7 @@ function renderHole(roundId, n) {
     <div class="map" id="map"></div>
     <div class="panel" id="panel"></div>
   </section>`;
-  $('#prev').onclick = () => go(`#/play/${r.id}/${n === 1 ? 18 : n - 1}`);
+  $('#prev').onclick = () => { stay.add(holeKey(r, n - 1)); go(`#/play/${r.id}/${n === 1 ? 18 : n - 1}`); };
   $('#next').onclick = () => go(`#/play/${r.id}/${n === 18 ? 1 : n + 1}`);
   drawHole(); drawPanel(); startGPS(); keepAwake(!r.finishedAt);
 }
@@ -695,6 +757,7 @@ function drawHole() {
   const teeP = teePoint(hole, cur.tee.m[cur.n - 1]);
   const from = near ? me : teeP;
   Object.assign(cur, { near, teeP });
+  const gps = gpsLabel(near);
   const keyPts = [...hole.line, ...g.poly, teeP].map(fwd);
   const xs = keyPts.map(p => p[0]), ys = keyPts.map(p => p[1]);
   const len = Math.max(...ys.map(Math.abs)), half = Math.max(45, Math.max(...xs.map(Math.abs)) + 25);
@@ -734,7 +797,8 @@ function drawHole() {
     <div class="plays"><span>Plays</span><b>${fmt(pl)}</b><em>${esc(ap ? ap.mid.name : suggest(pl, offTee))}</em>${ap ? approachHtml(ap, pin) : ''}</div></div>
   ${wind ? `<div class="wind" title="Wind from ${wind.dir}°, gusts ${wind.gust} km/h"><i style="transform:rotate(${(wind.dir + 180 - bearing(hole.tee, g.middle) + 360) % 360}deg)">↑</i><b>${wind.kmh}</b><small>km/h${wind.gust > wind.kmh + 5 ? ` · gusts ${wind.gust}` : ''}<br>${windText(rel)}</small></div>` : ''}
   <div class="pinsel" role="group" aria-label="Pin position"><span>Pin</span>${PINS.slice().reverse().map(k => `<button data-pin="${k}" aria-pressed="${pin === k}" class="${pin === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-  <div class="gps ${near ? 'ok' : 'off'}">${near ? `GPS ±${Math.round(meAcc)}m` : me ? 'Off course · from tee' : 'From tee'}</div>${tapHtml}`;
+  <button class="gps ${gps[0]}" data-gps aria-label="${gps[1]}">${gps[1]}</button>${tapHtml}`;
+  map.classList.toggle('stale', gps[0] === 'old');
   // GPS moves the suggestion; keep the club picker in step until one is picked by hand.
   const sel = $('#club');
   if (sel && !cur.club && cur.sugg && document.activeElement !== sel && [...sel.options].some(o => o.value === cur.sugg)) sel.value = cur.sugg;
@@ -772,6 +836,7 @@ function learned() {
       const id = clubId(x.club); if (!id || id === 'putter') return;
       if (x.lie && !['Tee', 'Fairway', 'Rough'].includes(x.lie)) return;
       const nx = shots[i + 1]?.hole === x.hole ? shots[i + 1] : null;
+      if (nx?.ok === false) return;   // where this shot finished is not confirmed yet
       let yd = null;
       if (x.source === 'caddie') {
         yd = x.yards || (!nx && r.holes?.[x.hole]?.putts && c ? dist([x.lat, x.lon], c.holes[x.hole - 1].green.middle) * 1.09361 : null);
@@ -869,12 +934,12 @@ function drawPanel() {
     <div class="toggles">${par > 3 ? ['left', 'hit', 'right'].map(v => `<button class="chip ${h.fairway === v ? 'on' : ''}" data-fw="${v}">${v === 'hit' ? 'FW hit' : v === 'left' ? '← Miss' : 'Miss →'}</button>`).join('') : ''}<button class="chip ${h.penalties ? 'on' : ''}" data-d="penalties:1">Pen ${h.penalties || 0}</button>${h.penalties ? `<button class="chip" data-d="penalties:-1" aria-label="Remove penalty">−</button>` : ''}</div>
     ${r.finishedAt ? '' : (() => {
       const hs = (r.shots || []).filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
-      const clubs = profile().bag.filter(b => b.id !== 'putter');
+      const clubs = profile().bag.filter(b => b.id !== 'putter'), todo = hs.length - counted(hs).length;
       const want = cur.club || cur.sugg, pick = want && clubs.some(b => b.id === want) ? want : null;
       return `<div class="logrow"><select id="club" aria-label="Club"><option value="">Club…</option>${clubs.map(b => `<option value="${esc(b.id)}" ${pick === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
         <button class="btn" id="logshot">Log shot ${hs.length + 1}</button>${hs.length ? `<button class="chip" id="undoshot" aria-label="Undo last shot">Undo</button>` : ''}</div>
-        ${hs.length ? `<div class="shots">${hs.map(x => `<button class="chip shot ${x.auto && !x.clubSet ? 'guess' : ''}" data-shot="${x.n}">${x.n}. ${esc(x.clubName)}${x.auto && !x.clubSet ? '?' : ''}${x.yards ? ' · ' + fmt(x.yards * YD) + unit() : ''}</button>`).join('')}${hs.some(x => x.auto && !x.clubSet) ? `<button class="chip ok" id="clubsok">Clubs right ✓</button>` : ''}</div>` : ''}
-        <p class="note logged" id="lognote">${hs.length ? '' : cur.near ? (autoOn() ? 'Auto shots on: stand at your ball, hit, walk on. Tap a shot to fix the club.' : '') : 'Off course: tap where your ball is before each later shot.'}</p>`;
+        ${hs.length ? `<div class="shots">${hs.map(x => `<button class="chip shot ${x.ok === false || (x.auto && !x.clubSet) ? 'guess' : ''}" data-shot="${x.n}">${x.n}. ${esc(x.clubName)}${x.auto && !x.clubSet ? '?' : ''}${x.yards ? ' · ' + fmt(x.yards * YD) + unit() : ''}</button>`).join('')}${todo ? `<button class="chip ok" id="countshots">Count ${todo} shot${todo > 1 ? 's' : ''} ✓</button>` : hs.some(x => x.auto && !x.clubSet) ? `<button class="chip ok" id="clubsok">Clubs right ✓</button>` : ''}</div>` : ''}
+        <p class="note logged" id="lognote">${todo ? 'Spotted shots are not in your score yet. Tap one to remove it.' : hs.length ? '' : cur.near ? (autoOn() ? 'Auto shots on: stand at your ball, hit, walk on. Tap a shot to fix the club.' : '') : 'Off course: tap where your ball is before each later shot.'}</p>`;
     })()}
     <div class="foot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'}) · vs 90: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span>
       ${s.n >= 9 && !r.finishedAt ? `<button class="btn sm" id="finish">Finish</button>` : ''}<button class="btn ghost sm" id="cardBtn">Card</button></div>
@@ -889,6 +954,9 @@ const setPin = e => {
   saveRound(cur.r); drawHole(); drawPanel();
 };
 document.addEventListener('pointerdown', setPin);
+const retryGPS = e => { if (e.target.closest?.('[data-gps]') && !(e.type === 'click' && e.detail)) { gpsDenied = false; restartGPS(); } };
+document.addEventListener('pointerdown', retryGPS);
+document.addEventListener('click', retryGPS);
 document.addEventListener('click', setPin);
 document.addEventListener('change', e => { if (e.target.id === 'club') cur.club = e.target.value; });
 document.addEventListener('click', e => {
@@ -906,7 +974,7 @@ document.addEventListener('click', e => {
     if (k === 'strokes' && h.strokes == null) h.strokes = cur.tee.par[cur.n - 1];
     else if (k === 'putts' && h.putts == null) h.putts = 2;
     else h[k] = Math.max(0, (h[k] || 0) + +v);
-    if (k === 'putts') { const ns = (cur.r.shots || []).filter(x => x.hole === cur.n && x.source === 'caddie').length; if (ns && (h.strokes || 0) < ns + h.putts) h.strokes = ns + h.putts; }
+    if (k === 'putts') { const ns = counted(holeShots(cur.r, cur.n)).length; if (ns && (h.strokes || 0) < ns + h.putts) h.strokes = ns + h.putts; }
     saveRound(cur.r); return drawPanel();
   }
   if (ds.fw && cur.r) { const h = cur.r.holes[cur.n] = { ...(cur.r.holes[cur.n] || {}) }; h.fairway = h.fairway === ds.fw ? null : ds.fw; saveRound(cur.r); return drawPanel(); }
@@ -916,30 +984,18 @@ document.addEventListener('click', e => {
   if (ds.shot && cur.r) return shotSheet(+ds.shot);
   if (ds.setclub && cur.r) {
     const [k, id] = ds.setclub.split(':'), x = holeShots(cur.r, cur.n).find(y => y.n === +k), b = profile().bag.find(b => b.id === id);
-    if (x && b) { x.club = b.id; x.clubName = b.name; x.clubSet = true; saveRound(cur.r); }
+    if (x && b) { x.club = b.id; x.clubName = b.name; x.clubSet = true; if (x.ok === false) { x.ok = true; raiseScore(cur.r, cur.n); } saveRound(cur.r); }
     return closeSheet();
   }
-  if (ds.delshot && cur.r) {
-    const hs = holeShots(cur.r, cur.n), i = hs.findIndex(y => y.n === +ds.delshot); if (i < 0) return closeSheet();
-    const x = hs[i], prev = hs[i - 1], next = hs[i + 1];
-    cur.r.shots = cur.r.shots.filter(y => y !== x);
-    if (prev) { if (next) endShot(prev, [next.lat, next.lon]); else { delete prev.endLat; delete prev.endLon; delete prev.yards; delete prev.endLie; } }
-    hs.slice(i + 1).forEach(y => y.n--);
-    const h = cur.r.holes[cur.n]; if (h?.strokes) h.strokes = Math.max(hs.length - 1 + (h.putts || 0), h.strokes - 1);
-    saveRound(cur.r); return closeSheet();
-  }
+  if (ds.delshot && cur.r) { removeShot(cur.r, cur.n, +ds.delshot); return closeSheet(); }
+  if (t.id === 'countshots' && cur.r) { holeShots(cur.r, cur.n).forEach(x => { if (x.ok === false) x.ok = true; }); raiseScore(cur.r, cur.n); saveRound(cur.r); return drawPanel(); }
   if (t.id === 'autoT' || t.id === 'awakeT') {
     const k = t.id === 'autoT' ? 'caddie:auto' : 'caddie:awake', on = localStorage.getItem(k) === 'off';
     localStorage.setItem(k, on ? 'on' : 'off'); t.classList.toggle('on', on); t.setAttribute('aria-pressed', on);
     if (t.id === 'awakeT') keepAwake(on && !!cur.hole); return;
   }
-  if (t.id === 'undoshot' && cur.r) {
-    const hs = cur.r.shots.filter(x => x.hole === cur.n && x.source === 'caddie'), last = hs[hs.length - 1];
-    cur.r.shots = cur.r.shots.filter(x => x !== last);
-    const prev = hs[hs.length - 2]; if (prev) { delete prev.endLat; delete prev.endLon; delete prev.yards; }
-    saveRound(cur.r); return drawPanel();
-  }
-  if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; $('#sheet').hidden = true; go('#/'); } return; }
+  if (t.id === 'undoshot' && cur.r) { removeShot(cur.r, cur.n, holeShots(cur.r, cur.n).length); return drawPanel(); }
+  if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; go('#/'); } return; }
   if (t.id === 'finish') { cur.r.finishedAt = new Date().toISOString(); saveRound(cur.r); toast('Round saved'); return go(`#/round/${cur.r.id}`); }
   if (t.id === 'back') return go(location.hash.startsWith('#/round/') ? '#/rounds' : '#/');
   if (t.id === 'gear') return showSettings();
@@ -952,16 +1008,15 @@ function logShot() {
   const club = profile().bag.find(b => b.id === clubIdv);
   r.shots = r.shots || [];
   const hs = r.shots.filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
-  const start = cur.near ? me : cur.tap || (hs.length ? null : cur.teeP);
-  if (!start) return note('Tap the map where your ball is, then log the shot.');
+  const start = cur.near && gpsFresh() ? me : cur.tap || (hs.length ? null : cur.teeP);
+  if (!start) return note(cur.near ? 'GPS is catching up. Wait a moment, or tap the map where your ball is.' : 'Tap the map where your ball is, then log the shot.');
   const prev = hs[hs.length - 1];
   if (prev) endShot(prev, start);
   const w = getWind(cur.c);
   r.shots.push({ source: 'caddie', clubSet: true, hole: n, n: hs.length + 1, club: club.id, clubName: club.name, lat: +start[0].toFixed(6), lon: +start[1].toFixed(6),
-    at: new Date().toISOString(), gps: !!cur.near, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
+    at: new Date().toISOString(), gps: start === me, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
     wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
-  const h = r.holes[n] = { ...(r.holes[n] || {}) };
-  if ((h.strokes || 0) < hs.length + 1 + (h.putts || 0)) h.strokes = hs.length + 1 + (h.putts || 0);
+  raiseScore(r, n);
   cur.club = null; cur.tap = null;
   saveRound(r); drawHole(); drawPanel();
 }
@@ -974,8 +1029,15 @@ function shotSheet(k) {
     <div class="clubgrid">${profile().bag.filter(b => b.id !== 'putter').map(b => `<button class="chip ${x.club === b.id ? 'on' : ''}" data-setclub="${k}:${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div>
     <button class="discard" data-delshot="${k}">Not a shot, remove it</button>`);
 }
-function sheet(html) { const s = $('#sheet'); s.innerHTML = `<div class="s" role="dialog" aria-modal="true">${html}</div>`; s.hidden = false; }
-function closeSheet() { $('#sheet').hidden = true; if (cur.r) drawPanel(); }
+// Opening a sheet adds a history entry, so the phone's back gesture closes the sheet and stays on the hole.
+let sheetUp = false;
+function sheet(html) {
+  const s = $('#sheet'); s.innerHTML = `<div class="s" role="dialog" aria-modal="true">${html}</div>`; s.hidden = false;
+  if (!sheetUp) { sheetUp = true; history.pushState({ sheet: 1 }, ''); }
+}
+function hideSheet() { $('#sheet').hidden = true; sheetUp = false; if (cur.r && $('#panel')) drawPanel(); }
+function closeSheet() { if (!sheetUp) return; hideSheet(); history.back(); }
+window.addEventListener('popstate', () => { if (sheetUp) hideSheet(); });
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
 function showCard(r, done) {
@@ -996,7 +1058,6 @@ function showCard(r, done) {
     <div class="scroll">${half([1, 2, 3, 4, 5, 6, 7, 8, 9])}</div><div class="scroll" style="margin-top:10px">${half([10, 11, 12, 13, 14, 15, 16, 17, 18])}</div>
     <div class="toggles" style="margin-top:14px">${r.finishedAt ? `<button class="btn ghost" data-go="#/play/${esc(r.id)}/1" style="flex:1">Edit holes</button>` : ''}<button class="btn" data-go="#/" style="flex:1">Home</button></div>
     ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}`);
-  $('#sheet').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', closeSheet));
 }
 
 let settingsSub = null, settingsT = null, bagMsg = '';
@@ -1092,7 +1153,8 @@ function showSettings() {
 // ---------- boot ----------
 Store.on(() => { if (!$('#sheet').hidden || cur.hole || location.hash.includes('play') || document.activeElement?.tagName === 'SELECT') return; clearTimeout(cur.rt); cur.rt = setTimeout(render, 150); });
 window.addEventListener('resize', () => cur.hole && drawHole());
-fetch('courses.json').then(r => r.json()).then(d => { COURSES = d; render(); Store.init(); });
+fetch('courses.json').then(r => r.json()).then(d => { COURSES = d; render(); Store.init(); })
+  .catch(() => { if (!Object.keys(COURSES).length) { $('#view').innerHTML = '<p class="pad">Could not load the courses. Check your signal.</p><p class="pad"><button class="btn" id="reload">Try again</button></p>'; $('#reload').onclick = () => location.reload(); } });
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   let reloaded = false;
