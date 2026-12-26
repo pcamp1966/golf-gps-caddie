@@ -329,11 +329,18 @@ const sgn = (v, d = 1) => { if (v == null || isNaN(v)) return '–'; const t = M
 const pn = v => v == null || isNaN(v) ? '' : v >= 0 ? 'pos' : 'neg';
 const fmtDate = d => d ? new Date(d + 'T12:00').toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 
+// Rounds tracked in the app get strokes gained worked out from their shots each time they are shown.
+function withSG(r) {
+  const c = COURSES[r.courseId]; if (!c || r.source === 'tangent' || r.tangent || r.sgN != null) return r;
+  return SG.enrich(r, c, c.tees.find(t => t.id === r.teeId) || c.tees[0], { dist, inPoly, nearLine, teePoint });
+}
+
 function roundStats(r) {
+  r = withSG(r);
   const c = COURSES[r.courseId]; if (!c) return null;
   const tee = c.tees.find(t => t.id === r.teeId) || c.tees[0], H = r.holes || {};
   const o = { c, tee, n: 0, gross: 0, par: 0, putts: 0, puttHoles: 0, three: 0, fw: 0, fwOf: 0, miss: { left: 0, right: 0 }, gir: 0, pens: 0,
-    out: null, in: null, byPar: { 3: [0, 0], 4: [0, 0], 5: [0, 0] }, dist: [0, 0, 0, 0, 0], overDbl: 0, sgHoles: 0 };
+    out: null, in: null, byPar: { 3: [0, 0], 4: [0, 0], 5: [0, 0] }, dist: [0, 0, 0, 0, 0], overDbl: 0 };
   for (let i = 1; i <= 18; i++) {
     const h = H[i]; if (!h?.strokes) continue;
     const p = tee.par[i - 1]; o.n++; o.gross += h.strokes; o.par += p;
@@ -348,7 +355,9 @@ function roundStats(r) {
   }
   o.toPar = o.gross - o.par;
   o.complete = o.n === 18 || o.n === 9;
-  const sg = r.tangent?.sg;
+  // Needs at least half the holes, or the split says more about what was logged than how you played.
+  const sg = r.tangent?.sg || (r.sgN >= o.n / 2 ? r.sgVs20 : null);
+  o.sgN = r.tangent?.sg ? o.n : r.sgN || 0;
   o.sg = sg ? { drive: sg.driving, appr: sg.approach, short: sg.short, putt: sg.putting, total: sg.total } : null;
   const hi = profile().handicap;
   const ch = r.tangent?.courseHandicap ?? (hi != null && tee.slope ? Math.round((hi * tee.slope / 113 + tee.cr - tee.par.reduce((a, b) => a + b, 0)) * o.n / 18) : null);
@@ -358,7 +367,7 @@ function roundStats(r) {
 
 function allRounds() {
   return Store.list('rounds/').filter(r => r.finishedAt || r.source === 'tangent')
-    .map(r => ({ r, s: roundStats(r) })).filter(x => x.s && x.s.n)
+    .map(withSG).map(r => ({ r, s: roundStats(r) })).filter(x => x.s && x.s.n)
     .sort((a, b) => (b.r.date || '').localeCompare(a.r.date || '') || (b.r.startedAt || '').localeCompare(a.r.startedAt || ''));
 }
 
@@ -383,7 +392,7 @@ function aggregate(sel) {
   A.gir = sum('gir') / A.holes * 100; A.pens = per(sum('pens')); A.overDbl = per(sum('overDbl'));
   A.dist = [0, 1, 2, 3, 4].map(i => per(sum(x => x.s.dist[i])));
   A.byPar = [3, 4, 5].map(p => { const n = sum(x => x.s.byPar[p][1]); return [p, n ? sum(x => x.s.byPar[p][0]) / n : null, n]; });
-  const sgR = sel.filter(x => x.s.sg), sgH = sgR.reduce((a, x) => a + x.s.n, 0);
+  const sgR = sel.filter(x => x.s.sg), sgH = sgR.reduce((a, x) => a + x.s.sgN, 0);
   A.sgRounds = sgR.length;
   if (sgH) { A.sg = {}; for (const k of ['drive', 'appr', 'short', 'putt', 'total']) A.sg[k] = sgR.reduce((a, x) => a + (x.s.sg[k] || 0), 0) / sgH * 18; }
   // putting by first-putt band, approach by distance (Tangent shot data)
@@ -420,6 +429,9 @@ const tile = (l, v, sub, cls = '') => `<div class="tile"><div class="l">${l}</di
 const sgBar = v => { const w = Math.min(Math.abs(v || 0) / 6, 1) * 50; return `<div class="bar"><span class="${pn(v)}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w}%"></span></div>`; };
 const empty = msg => `<div class="lcard emptyc"><p>${msg}</p><button class="btn" data-go="#/">Go to Play</button></div>`;
 
+const sgGap = s => s.sgN ? `Strokes gained needs shots logged on half the holes (${s.sgN} of ${s.n} here)` : 'Strokes gained needs your shots and putts logged';
+const sgFrom = s => s.sgN < s.n ? `vs 20 hcp · ${s.sgN} of ${s.n} holes` : 'vs 20 hcp';
+
 // ---------- rounds ----------
 function renderRounds() {
   $('#title').textContent = 'Caddie';
@@ -438,7 +450,7 @@ function renderRounds() {
       <div class="c"><b>${esc(s.c.short)}</b>${s.complete ? '' : '<span class="badge">Incomplete</span>'}
         <div>${fmtDate(r.date)} · <span class="dot" style="background:${s.tee.color}"></span>${esc(s.tee.name)} · ${s.complete ? `Out ${s.out ?? '—'} · In ${s.in ?? '—'}` : `${s.n} holes · not in averages`}</div></div>
       <div class="sgs">${s.sg ? CATS.map(([k, l]) => `<div class="k"><div class="l">${l === 'Short game' ? 'Short' : l === 'Approach' ? 'Appr' : l === 'Driving' ? 'Drive' : 'Putt'}</div><div class="v ${pn(s.sg[k])}">${sgn(s.sg[k])}</div>${sgBar(s.sg[k])}</div>`).join('')
-        + `<div class="k sgt"><div class="l">SG total</div><div class="v ${pn(s.sg.total)}">${sgn(s.sg.total)}</div></div>` : `<div class="k nosg">No strokes-gained data for this round</div>`}</div>
+        + `<div class="k sgt"><div class="l">SG total</div><div class="v ${pn(s.sg.total)}">${sgn(s.sg.total)}</div></div>` : `<div class="k nosg">${sgGap(s)}</div>`}</div>
       <div class="k gross"><div class="l">Gross</div><div class="v">${s.gross}<sup class="${s.toPar > 0 ? 'neg' : 'pos'}">${s.toPar > 0 ? '+' : ''}${s.toPar || 'E'}</sup></div></div>
       <div class="stats">
         <div class="k"><div class="l">Net</div><div class="v">${s.net ?? '–'}</div></div>
@@ -503,7 +515,7 @@ function roundReport(r) {
   const threes = holesWhere(h => h.putts >= 3), dbls = holesWhere((h, p) => h.strokes >= p + 2), pars = holesWhere((h, p) => h.strokes <= p);
   const saved = threes.reduce((a, i) => a + H[i].putts - 2, 0), partial = s.puttHoles < n;
   const was = (k, v, d = 1) => A && v != null ? ` (usually ${k === 'sg' ? sgn(v, d) : v.toFixed(d)})` : '';
-  const usual = A ? { toPar: per(A.toPar), putts: A.putts * n / 18, three: per(A.three), gir: A.gir / 100 * n, fw: A.fw, pens: per(A.pens), sg: A.sg ? Object.fromEntries(Object.entries(A.sg).map(([k, v]) => [k, per(v)])) : null } : null;
+  const usual = A ? { toPar: per(A.toPar), putts: A.putts * n / 18, three: per(A.three), gir: A.gir / 100 * n, fw: A.fw, pens: per(A.pens), sg: A.sg ? Object.fromEntries(Object.entries(A.sg).map(([k, v]) => [k, v * (s.sgN || n) / 18])) : null } : null;
   const diff = usual ? s.toPar - usual.toPar : null, scale = n / 9;
 
   const title = diff == null ? 'Your round' : diff <= -scale ? 'Better than your usual' : diff >= scale ? 'Tougher than your usual' : 'Right around your usual';
@@ -568,7 +580,7 @@ function reportHtml(r) {
     </div><div class="rcol">
       <div class="lcard o2"><h3>What cost you</h3><ul class="pts">${pts3(R.bad, 'x', '!') || '<li><p>No clear leaks. Nice round.</p></li>'}</ul></div>
       <div class="lcard o4"><h3>Compared with your usual</h3><p class="sub">${u ? `Average of your last ${R.priorN} rounds, over ${s.n} holes` : 'Shows once you have 3 earlier rounds'}</p>
-        ${sg ? `<div class="sgc vs">${CATS.map(([k, l]) => { const v = sg[k], w = Math.abs(v) / max * 50, t = u?.sg?.[k]; return `<div class="sgr"><span>${l}</span><div class="track"><i class="${pn(v)}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i>${t != null ? `<em style="left:${50 + t / max * 50}%" title="Usual ${sgn(t)}"></em>` : ''}</div><b class="${pn(v)}">${sgn(v)}</b></div>`; }).join('')}</div><p class="note">Strokes gained vs a 20 handicap.${u?.sg ? ' The dark line is your usual.' : ''}</p>` : ''}
+        ${sg ? `<div class="sgc vs">${CATS.map(([k, l]) => { const v = sg[k], w = Math.abs(v) / max * 50, t = u?.sg?.[k]; return `<div class="sgr"><span>${l}</span><div class="track"><i class="${pn(v)}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i>${t != null ? `<em style="left:${50 + t / max * 50}%" title="Usual ${sgn(t)}"></em>` : ''}</div><b class="${pn(v)}">${sgn(v)}</b></div>`; }).join('')}</div><p class="note">Strokes gained vs a 20 handicap${s.sgN < s.n ? `, from the ${s.sgN} of ${s.n} holes with shots logged` : ''}.${u?.sg ? ' The dark line is your usual.' : ''}</p>` : ''}
         <table class="shots"><tr><th></th><th>This round</th><th>Usual</th></tr>
           ${row('To par', (s.toPar > 0 ? '+' : '') + s.toPar, u && (u.toPar > 0 ? '+' : '') + u.toPar.toFixed(1))}
           ${s.puttHoles ? row('Putts', s.putts, u?.putts.toFixed(1)) + row('3-putts', s.three, u?.three.toFixed(1)) : ''}
@@ -582,8 +594,8 @@ function reportHtml(r) {
 const CLUB = { Dr: 'Driver', Pu: 'Putter' };
 const clubName = c => CLUB[c] || (c || '').replace(/^(\d)W$/, '$1 wood').replace(/^(\d)I$/, '$1 iron').replace(/^(\d)H$/, '$1 hybrid') || '–';
 function renderRound(id) {
-  const r = getRound(id); if (!r) return go('#/rounds');
-  const s = roundStats(r); if (!s) return go('#/rounds');
+  const raw = getRound(id); if (!raw) return go('#/rounds');
+  const r = withSG(raw), s = roundStats(r); if (!s) return go('#/rounds');
   const { tee } = s, H = r.holes || {};
   $('#title').textContent = s.c.short;
   const has = a => a.some(i => H[i]?.strokes);
@@ -602,7 +614,7 @@ function renderRound(id) {
     <div class="phead"><h2>${esc(s.c.short)} <span class="lead">${fmtDate(r.date)} · ${esc(tee.name)} tees</span></h2></div>
     <div class="tiles">
       ${tile('Gross', `${s.gross} <small class="${s.toPar > 0 ? 'neg' : 'pos'}">${s.toPar > 0 ? '+' : ''}${s.toPar}</small>`, `${s.n} holes${s.net != null ? ` · net ${s.net}` : ''}`)}
-      ${s.sg ? CATS.map(([k, l]) => tile('SG ' + l.toLowerCase(), sgn(s.sg[k]), 'vs 20 hcp', pn(s.sg[k]))).join('') : ''}
+      ${s.sg ? CATS.map(([k, l]) => tile('SG ' + l.toLowerCase(), sgn(s.sg[k]), sgFrom(s), pn(s.sg[k]))).join('') : ''}
       ${tile('Putts', s.puttHoles ? s.putts : '–', `${s.three} three-putt${s.three === 1 ? '' : 's'}`, s.three >= 3 ? 'neg' : '')}
     </div>
     ${r.finishedAt || r.source === 'tangent' ? reportHtml(r) : ''}
@@ -611,8 +623,8 @@ function renderRound(id) {
     ${worst.length ? `<div class="lcard"><h3>Costliest holes</h3><div class="costly">${worst.map(([n, h]) => { const cat = h.sgCat ? CATS.map(([, l, k]) => [l, h.sgCat[k]]).sort((a, b) => a[1] - b[1])[0] : null;
       return `<div><b>Hole ${n}</b><span>Par ${tee.par[n - 1]} · scored ${h.strokes}</span><span class="neg">${sgn(holeSG(h))}</span>${cat ? `<small>Mostly ${cat[0].toLowerCase()}</small>` : ''}</div>`; }).join('')}</div></div>` : ''}
     ${Object.keys(byHole).length ? `<div class="lcard"><h3>Shot by shot</h3>${Object.entries(byHole).sort((a, b) => a[0] - b[0]).map(([n, shots]) => `<details><summary><b>Hole ${n}</b> · par ${tee.par[n - 1]} · ${H[n]?.strokes ?? '–'} strokes${holeSG(H[n]) != null ? ` · <span class="${pn(holeSG(H[n]))}">${sgn(holeSG(H[n]))}</span>` : ''}</summary>
-      <table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>Wind</th><th>SG</th></tr>
-      ${shots.sort((a, b) => a.n - b.n).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.clubName || clubName(x.club))}</td><td>${esc(x.lie || '')}</td><td>${x.toPinYd != null ? fmt(x.toPinYd * YD) + unit() : x.putt ? esc(x.putt) : ''}</td><td>${x.yards ? fmt(x.yards * YD) + unit() : ''}</td><td>${esc(x.endLie || '')}${x.penalties ? ' · penalty' : ''}</td><td>${x.wind ? `${x.wind.kmh} km/h ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(x.wind.dir / 45) % 8]}` : ''}</td><td class="${pn(x.sg)}">${x.sg != null ? sgn(x.sg, 2) : ''}</td></tr>`).join('')}</table></details>`).join('')}</div>` : ''}
+      <div class="scroll"><table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>Wind</th><th>SG</th></tr>
+      ${shots.sort((a, b) => a.n - b.n).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.clubName || clubName(x.club))}</td><td>${esc(x.lie || '')}</td><td>${x.toPinYd != null ? fmt(x.toPinYd * YD) + unit() : x.putt ? esc(x.putt) : ''}</td><td>${x.yards ? fmt(x.yards * YD) + unit() : ''}</td><td>${esc(x.endLie || '')}${x.penalties ? ' · penalty' : ''}</td><td>${x.wind ? `${x.wind.kmh} km/h ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(x.wind.dir / 45) % 8]}` : ''}</td><td class="${pn(x.sg)}">${x.sg != null ? sgn(x.sg, 2) : ''}</td></tr>`).join('')}</table></div>${H[n]?.sgMissing ? `<p class="note">${plural(H[n].sgMissing, 'stroke')} not logged. Counted as ${H[n].sgMissing === 1 ? 'a chip' : 'chips'} by the green, so this hole's split is an estimate.</p>` : ''}</details>`).join('')}</div>` : ''}
     <div class="toggles"><button class="btn ghost" data-go="#/play/${esc(r.id)}/1">Edit holes</button><button class="btn ghost danger" id="delround">Delete round</button></div>
   </div>`;
   $('#delround').onclick = () => { if (confirm('Delete this round?')) { Store.remove('rounds/' + r.id); go('#/rounds'); } };
@@ -642,7 +654,7 @@ function sgChart(A) {
 function miniBars(sel, k) {
   const ch = [...sel].reverse().filter(x => x.s.sg), w = 160, h = 46; if (!ch.length) return '';
   const bw = Math.min(10, (w - 4) / ch.length - 2);
-  return `<svg viewBox="0 0 ${w} ${h}" class="mini"><line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="grid"/>${ch.map((x, i) => { const v = x.s.sg[k] / x.s.n * 18, bh = Math.min(Math.abs(v), 10) / 10 * (h / 2 - 2);
+  return `<svg viewBox="0 0 ${w} ${h}" class="mini"><line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" class="grid"/>${ch.map((x, i) => { const v = x.s.sg[k] / x.s.sgN * 18, bh = Math.min(Math.abs(v), 10) / 10 * (h / 2 - 2);
     return `<rect x="${2 + i * (w - 4) / ch.length}" y="${v >= 0 ? h / 2 - bh : h / 2}" width="${bw}" height="${Math.max(bh, .5)}" class="${pn(v)}"/>`; }).join('')}</svg>`;
 }
 function leaks(A) {
@@ -1043,6 +1055,7 @@ $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeS
 function showCard(r, done) {
   const s = roundSummary(r); if (!s) return;
   const { tee } = s, H = r.holes;
+  const st = roundStats(r), sg = r.finishedAt ? st.sg : null;
   const cls = (st, p) => !st ? '' : st < p ? 'b' : st === p ? 'e' : st > p + 1 ? 'd' : '';
   const half = a => `<table class="card"><tr><th>Hole</th>${a.map(i => `<th>${i}</th>`).join('')}<th>Tot</th></tr>
     <tr><td>${unit()}</td>${a.map(i => `<td>${fmt(tee.m[i - 1])}</td>`).join('')}<td>${fmt(a.reduce((x, i) => x + tee.m[i - 1], 0))}</td></tr>
@@ -1054,7 +1067,7 @@ function showCard(r, done) {
   const fwH = Object.entries(H).filter(([i, h]) => tee.par[i - 1] > 3 && h.fairway);
   sheet(`<button class="icon close" aria-label="Close">×</button><h2>${done ? 'Round saved' : 'Scorecard'}</h2>
     <p style="margin:-6px 0 12px;color:var(--mute)">${esc(s.c.short)} · ${esc(tee.name)} · ${esc(r.date)} · <b style="color:var(--ink)">${s.strokes} (${s.strokes - s.par > 0 ? '+' : ''}${s.strokes - s.par})</b> · ${putts} putts${fwH.length ? ` · ${fwH.filter(([, h]) => h.fairway === 'hit').length}/${fwH.length} fairways` : ''}</p>
-    ${r.tangent?.sg ? `<p class="note" style="margin:-4px 0 12px">Strokes gained vs ${esc(r.tangent.benchmark || '20 handicap')} (Tangent): ${[['Drive', 'driving'], ['Approach', 'approach'], ['Short', 'short'], ['Putt', 'putting'], ['Total', 'total']].map(([l, k]) => `${l} <b style="color:${r.tangent.sg[k] >= 0 ? 'var(--fair)' : '#d33'}">${r.tangent.sg[k] > 0 ? '+' : ''}${r.tangent.sg[k].toFixed(1)}</b>`).join(' · ')}</p>` : ''}
+    ${sg ? `<p class="note" style="margin:-4px 0 12px">Strokes gained ${sgFrom(st)}: ${[...CATS.map(([k, l]) => [l, sg[k]]), ['Total', sg.total]].map(([l, v]) => `${l} <b style="color:${v >= 0 ? 'var(--fair)' : '#d33'}">${sgn(v)}</b>`).join(' · ')}</p>` : ''}
     <div class="scroll">${half([1, 2, 3, 4, 5, 6, 7, 8, 9])}</div><div class="scroll" style="margin-top:10px">${half([10, 11, 12, 13, 14, 15, 16, 17, 18])}</div>
     <div class="toggles" style="margin-top:14px">${r.finishedAt ? `<button class="btn ghost" data-go="#/play/${esc(r.id)}/1" style="flex:1">Edit holes</button>` : ''}<button class="btn" data-go="#/" style="flex:1">Home</button></div>
     ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}`);

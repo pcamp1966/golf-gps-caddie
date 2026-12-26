@@ -1,5 +1,5 @@
-const V = 'caddie-v19';
-const CORE = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'supabase.js', 'config.js', 'courses.json', 'manifest.webmanifest', 'icon-192.png'];
+const V = 'caddie-v21';
+const CORE = ['./', 'index.html', 'style.css', 'app.js', 'sg.js', 'store.js', 'supabase.js', 'config.js', 'courses.json', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(CORE.map(x => new Request(x, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))); self.clients.claim(); });
 // Network first (fresh code when online), cache fallback. A weak signal counts as no signal after 3 s, so the app still opens on course.
