@@ -72,7 +72,7 @@ const SG = (() => {
     const holes = { ...r.holes }, done = {}, sum = { driving: 0, approach: 0, short: 0, putting: 0 };
     let sgN = 0;
     for (let n = 1; n <= 18; n++) {
-      const logged = (r.shots || []).filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
+      const logged = (r.shots || []).filter(x => x.hole === n && x.source === 'caddie' && x.ok !== false).sort((a, b) => a.n - b.n);
       const z = scoreHole(holes[n], logged, course.holes[n - 1], tee.par[n - 1], tee.m[n - 1], course.features || {}, geo);
       if (!z) continue;
       holes[n] = { ...holes[n], sgCat: z.cat, sgMissing: z.missing }; done[n] = z.shots; sgN++;
