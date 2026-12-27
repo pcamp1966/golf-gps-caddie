@@ -81,6 +81,26 @@ const SG = (() => {
     const shots = [...(r.shots || []).filter(x => !done[x.hole]), ...Object.values(done).flat()];
     return { ...r, holes, shots, sgN, sgVs20: sgN ? { ...sum, total: Object.values(sum).reduce((a, b) => a + b, 0) } : null };
   }
-  return { enrich, expected };
+
+  // Up to mid-2026 Tangent valued reaching the green at 1.60 putts, then moved to 1.83. The same putting looked about
+  // 4 shots per 18 worse in older rounds, with approach and chipping flattered to match. This returns a copy on the current
+  // value (totals don't change). The stored round keeps Tangent's own numbers.
+  const OLD_GREEN = 1.60, isPutt = x => !!x.putt || /^pu/i.test(x.club || '') || x.lie === 'Green';
+  function rebase(r, tee) {
+    const old = h => h?.sgCat && h.putts && Math.abs(h.sgCat.putting + h.putts - OLD_GREEN) < .015;
+    const at = Object.keys(r.holes || {}).filter(n => old(r.holes[n]));
+    if (!at.length || !r.tangent?.sg) return r;
+    const d = GREEN - OLD_GREEN, r2 = v => Math.round(v * 100) / 100, holes = { ...r.holes }, sg = { ...r.tangent.sg }, moved = new Map();
+    for (const n of at) {
+      const shots = (r.shots || []).filter(x => x.hole === +n).sort((a, b) => a.n - b.n), i = shots.findIndex(isPutt);
+      const last = i > 0 ? shots[i - 1] : null, c = holes[n].sgCat;
+      const k = !last ? 'approach' : i === 1 && tee.par[n - 1] > 3 ? 'driving' : i > 1 && last.toPinYd <= SHORT_YD ? 'short' : 'approach';
+      holes[n] = { ...holes[n], sgCat: { ...c, putting: r2(c.putting + d), [k]: r2(c[k] - d) } };
+      sg.putting += d; sg[k] -= d;
+      if (last?.sg != null && shots[i].sg != null) { moved.set(last, -d); moved.set(shots[i], d); }
+    }
+    return { ...r, holes, tangent: { ...r.tangent, sg }, shots: r.shots.map(x => (moved.has(x) ? { ...x, sg: r2(x.sg + moved.get(x)) } : x)), sgRebased: r.tangent.sg };
+  }
+  return { enrich, rebase, expected };
 })();
 if (typeof module !== 'undefined') module.exports = SG;
