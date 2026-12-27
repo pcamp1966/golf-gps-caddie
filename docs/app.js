@@ -593,6 +593,73 @@ function reportHtml(r) {
     </div></div></section>`;
 }
 
+// ---------- shot map ----------
+const shotsOn = (r, n) => (r.shots || []).filter(x => x.hole === n && x.lat != null).sort((a, b) => a.n - b.n);
+const isPutt = x => x.lie === 'Green' || clubId(x.club) === 'putter' && x.source === 'caddie';
+const shotClub = x => (x.clubName || clubName(x.club)) + (x.auto && !x.clubSet ? '?' : '');
+// One hole drawn tee at the bottom, W x H pixels, with a numbered marker where each shot was hit from.
+// Putts have no positions, so they are only counted in the text.
+function shotMap(c, tee, n, shots, h, W, H) {
+  const hole = c.holes[n - 1], g = hole.green, { fwd } = frame(hole.tee, g.middle);
+  const S = shots.map((x, i) => ({ x, k: i + 1 })).filter(s => !isPutt(s.x));
+  if (!S.length) return '';
+  const target = pinPoint(g, h?.pin || null);
+  S.forEach((s, i) => {
+    const x = s.x, nx = S[i + 1]?.x;
+    s.a = [x.lat, x.lon];
+    // The app closes the last shot off at the middle of the green, so that end is not where the ball finished.
+    s.guess = x.endLat == null || (x.source === 'caddie' && x.endLie === 'Green' && !nx);
+    s.b = x.endLat != null ? [x.endLat, x.endLon] : nx ? [nx.lat, nx.lon] : h?.putts != null ? target : null;
+  });
+  const key = [...S.flatMap(s => s.b ? [s.a, s.b] : [s.a]), ...hole.line, ...g.poly, teePoint(hole, tee.m[n - 1])].map(fwd);
+  const xs = key.map(p => p[0]), ys = key.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((W - 90) / (x1 - x0 || 1), (H - 60) / (y1 - y0 || 1), 4);
+  const px = p => { const [x, y] = fwd(p); return [W / 2 + (x - (x0 + x1) / 2) * k, H / 2 + (y - (y0 + y1) / 2) * k]; };
+  const f = c.features, P = (arr, fill) => (arr || []).map(poly => poly.map(px))
+    .filter(q => q.some(p => p[0] > 0) && q.some(p => p[0] < W) && q.some(p => p[1] > 0) && q.some(p => p[1] < H))
+    .map(q => `<polygon points="${q.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="${fill}"/>`).join('');
+  const boxes = [], hits = b => boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+  // Markers closer together than their own size (chips by the green) are spread out so every number can be read.
+  const M = 11;
+  S.forEach((s, i) => {
+    s.p = px(s.a); s.q = s.b && px(s.b); s.m = [...s.p];
+    for (let t = 0; t < 12; t++) {
+      const o = S.slice(0, i).find(o => Math.hypot(o.m[0] - s.m[0], o.m[1] - s.m[1]) < 2 * M); if (!o) break;
+      s.m[0] += s.m[0] >= o.m[0] ? 6 : -6;
+    }
+    boxes.push([s.m[0] - M, s.m[1] - M, s.m[0] + M, s.m[1] + M]);
+  });
+  const [tx, ty] = px(target); boxes.push([tx - 4, ty - 18, tx + 12, ty + 4]);
+  const label = s => {
+    if (!s.q) return '';
+    const t = shotClub(s.x) + (s.x.yards ? ` ${fmt(s.x.yards * YD)}${unit()}` : ''), w = t.length * 8.4 + 6;
+    for (const at of [.5, .35, .65, .2, .8]) for (const side of [1, -1, 2, -2]) {
+      const x = s.p[0] + (s.q[0] - s.p[0]) * at, y = s.p[1] + (s.q[1] - s.p[1]) * at, gap = Math.abs(side) * 9, l = side > 0 ? x + gap : x - gap - w, b = [l, y - 10, l + w, y + 10];
+      if (l < 2 || l + w > W - 2 || y < 12 || y > H - 12 || hits(b)) continue;
+      boxes.push(b);
+      return `<text x="${(side > 0 ? l : l + w).toFixed(1)}" y="${(y + 5).toFixed(1)}" text-anchor="${side > 0 ? 'start' : 'end'}">${esc(t)}</text>`;
+    }
+    return '';   // no room: the list under the map still has it
+  };
+  const labels = S.map(label).join(''), xy = p => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+  return `<svg class="shotmap" viewBox="0 0 ${W} ${H}" role="img" aria-label="Hole ${n}: ${esc(S.map(s => `shot ${s.k} ${shotClub(s.x)}`).join(', '))}">
+    ${P(f.course, '#3b7d58')}${P(f.fairway, 'var(--fair)')}${P(f.water, 'var(--water)')}${P(f.tee, 'var(--tee)')}${P(f.green, 'var(--green)')}${P(f.bunker, 'var(--sand)')}
+    ${S.filter(s => s.q).map(s => `<path class="sl${s.guess ? ' g' : ''}" d="M${xy(s.p)}L${xy(s.q)}"/>`).join('')}
+    <path d="M${tx} ${ty}v-16" stroke="#fff" stroke-width="2"/><path d="M${tx} ${ty - 16}l11 4-11 4z" fill="var(--hot)"/>
+    ${S.map(s => `<g class="sm${s.x.ok === false ? ' u' : ''}"><circle cx="${s.m[0].toFixed(1)}" cy="${s.m[1].toFixed(1)}" r="${M}"/><text x="${s.m[0].toFixed(1)}" y="${(s.m[1] + 5).toFixed(1)}">${s.k}</text></g>`).join('')}
+    ${labels}</svg>${S.some(s => s.q && s.guess) ? '<p class="note">Dashed line: exact finish not recorded, drawn to the middle of the green or your pin.</p>' : ''}`;
+}
+const mapHoles = r => { const o = []; for (let i = 1; i <= 18; i++) if (shotsOn(r, i).some(x => !isPutt(x))) o.push(i); return o; };
+// Opened by the player only, never by finishing a hole.
+function mapSheet(n) {
+  const { r, c, tee } = cur, h = r.holes[n] || {}, all = shotsOn(r, n), shots = all.filter(x => !isPutt(x)), par = tee.par[n - 1];
+  const holes = mapHoles(r), i = holes.indexOf(n), step = (m, l, t) => `<button class="icon" ${m ? `data-shotmap="${m}"` : 'disabled'} aria-label="${l}">${t}</button>`;
+  sheet(`<button class="icon close" aria-label="Close">×</button><div class="mhead">${step(holes[i - 1], 'Earlier hole', '‹')}<h2>Hole ${n}</h2>${step(holes[i + 1], 'Later hole', '›')}</div>
+    <p class="msum">Par ${par}${h.strokes ? ` · <b>Score ${h.strokes}</b>` : ''}${h.putts != null ? ` · ${plural(h.putts, 'putt')}` : ''}${h.penalties ? ` · ${plural(h.penalties, 'penalty stroke')}` : ''}</p>
+    ${shotMap(c, tee, n, all, h, Math.min(innerWidth, 720) - 32, Math.round(Math.min(560, Math.max(300, innerHeight * .52))))}
+    <ol class="mlist">${shots.map(x => `<li><i>${all.indexOf(x) + 1}</i><b>${esc(shotClub(x))}</b><span>${x.ok === false ? 'not counted yet' : x.yards ? fmt(x.yards * YD) + unit() : ''}</span></li>`).join('')}</ol>`);
+}
+
 // ---------- single round ----------
 const CLUB = { Dr: 'Driver', Pu: 'Putter' };
 const clubName = c => CLUB[c] || (c || '').replace(/^(\d)W$/, '$1 wood').replace(/^(\d)I$/, '$1 iron').replace(/^(\d)H$/, '$1 hybrid') || '–';
@@ -601,6 +668,8 @@ function renderRound(id) {
   const r = withSG(raw), s = roundStats(r); if (!s) return go('#/rounds');
   const { tee } = s, H = r.holes || {};
   $('#title').textContent = s.c.short;
+  // A sync redraws the page; holes already opened stay open.
+  const open = $('#view').querySelector('.page')?.dataset.round === id ? [...document.querySelectorAll('details[data-hole][open]')].map(d => d.dataset.hole) : [];
   const has = a => a.some(i => H[i]?.strokes);
   const cls = (st, p) => !st ? '' : st < p ? 'b' : st === p ? 'e' : st > p + 1 ? 'd' : 'o';
   const half = a => `<table class="card">
@@ -613,7 +682,7 @@ function renderRound(id) {
   </table>`;
   const byHole = {}; for (const sh of r.shots || []) (byHole[sh.hole] = byHole[sh.hole] || []).push(sh);
   const worst = Object.entries(H).filter(([, h]) => holeSG(h) != null).sort((a, b) => holeSG(a[1]) - holeSG(b[1])).slice(0, 3);
-  $('#view').innerHTML = `<div class="page wide">
+  $('#view').innerHTML = `<div class="page wide" data-round="${esc(id)}">
     <div class="phead"><h2>${esc(s.c.short)} <span class="lead">${fmtDate(r.date)} · ${esc(tee.name)} tees</span></h2></div>
     <div class="tiles">
       ${tile('Gross', `${s.gross} <small class="${s.toPar > 0 ? 'neg' : 'pos'}">${s.toPar > 0 ? '+' : ''}${s.toPar}</small>`, `${s.n} holes${s.net != null ? ` · net ${s.net}` : ''}`)}
@@ -625,11 +694,15 @@ function renderRound(id) {
       <p class="note">● fairway hit · ← → missed left / right · G green in regulation</p></div>
     ${worst.length ? `<div class="lcard"><h3>Costliest holes</h3><div class="costly">${worst.map(([n, h]) => { const cat = h.sgCat ? CATS.map(([, l, k]) => [l, h.sgCat[k]]).sort((a, b) => a[1] - b[1])[0] : null;
       return `<div><b>Hole ${n}</b><span>Par ${tee.par[n - 1]} · scored ${h.strokes}</span><span class="neg">${sgn(holeSG(h))}</span>${cat ? `<small>Mostly ${cat[0].toLowerCase()}</small>` : ''}</div>`; }).join('')}</div></div>` : ''}
-    ${Object.keys(byHole).length ? `<div class="lcard"><h3>Shot by shot</h3>${Object.entries(byHole).sort((a, b) => a[0] - b[0]).map(([n, shots]) => `<details><summary><b>Hole ${n}</b> · par ${tee.par[n - 1]} · ${H[n]?.strokes ?? '–'} strokes${holeSG(H[n]) != null ? ` · <span class="${pn(holeSG(H[n]))}">${sgn(holeSG(H[n]))}</span>` : ''}</summary>
-      <div class="scroll"><table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>Wind</th><th>SG</th></tr>
+    ${Object.keys(byHole).length ? `<div class="lcard"><h3>Shot by shot</h3><p class="sub">Tap a hole to see its shots on the map.${r.source === 'tangent' ? ' Positions are as Tangent recorded them, and some are its estimates.' : ''}</p>${Object.entries(byHole).sort((a, b) => a[0] - b[0]).map(([n, shots]) => `<details data-hole="${n}"${open.includes(n) ? ' open' : ''}><summary><b>Hole ${n}</b> · par ${tee.par[n - 1]} · ${H[n]?.strokes ?? '–'} strokes${holeSG(H[n]) != null ? ` · <span class="${pn(holeSG(H[n]))}">${sgn(holeSG(H[n]))}</span>` : ''}</summary>
+      <div class="hmap"></div><div class="scroll"><table class="shots"><tr><th>#</th><th>Club</th><th>From</th><th>To pin</th><th>Distance</th><th>Result</th><th>Wind</th><th>SG</th></tr>
       ${shots.sort((a, b) => a.n - b.n).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.clubName || clubName(x.club))}</td><td>${esc(x.lie || '')}</td><td>${x.toPinYd != null ? fmt(x.toPinYd * YD) + unit() : x.putt ? esc(x.putt) : ''}</td><td>${x.yards ? fmt(x.yards * YD) + unit() : ''}</td><td>${esc(x.endLie || '')}${x.penalties ? ' · penalty' : ''}</td><td>${x.wind ? `${x.wind.kmh} km/h ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(x.wind.dir / 45) % 8]}` : ''}</td><td class="${pn(x.sg)}">${x.sg != null ? sgn(x.sg, 2) : ''}</td></tr>`).join('')}</table></div>${H[n]?.sgMissing ? `<p class="note">${plural(H[n].sgMissing, 'stroke')} not logged. Counted as ${H[n].sgMissing === 1 ? 'a chip' : 'chips'} by the green, so this hole's split is an estimate.</p>` : ''}</details>`).join('')}</div>` : ''}
     <div class="toggles"><button class="btn ghost" data-go="#/play/${esc(r.id)}/1">Edit holes</button><button class="btn ghost danger" id="delround">Delete round</button></div>
   </div>`;
+  document.querySelectorAll('details[data-hole]').forEach(d => d.addEventListener('toggle', () => {
+    const el = d.querySelector('.hmap'), n = +d.dataset.hole; if (!d.open || el.innerHTML) return;
+    el.innerHTML = shotMap(s.c, tee, n, byHole[n].filter(x => x.lat != null), H[n], Math.min(el.clientWidth || 340, 720), 420);
+  }));
   $('#delround').onclick = () => { if (confirm('Delete this round?')) { Store.remove('rounds/' + r.id); go('#/rounds'); } };
 }
 
@@ -956,6 +1029,10 @@ function drawPanel() {
         ${hs.length ? `<div class="shots">${hs.map(x => `<button class="chip shot ${x.ok === false || (x.auto && !x.clubSet) ? 'guess' : ''}" data-shot="${x.n}">${x.n}. ${esc(x.clubName)}${x.auto && !x.clubSet ? '?' : ''}${x.yards ? ' · ' + fmt(x.yards * YD) + unit() : ''}</button>`).join('')}${todo ? `<button class="chip ok" id="countshots">Count ${todo} shot${todo > 1 ? 's' : ''} ✓</button>` : hs.some(x => x.auto && !x.clubSet) ? `<button class="chip ok" id="clubsok">Clubs right ✓</button>` : ''}</div>` : ''}
         <p class="note logged" id="lognote">${todo ? 'Not in your score yet. Tap a shot to remove it.' : hs.length ? '' : cur.near ? (autoOn() ? 'Auto shots on: stand at your ball, hit, walk on. Tap a shot to fix the club.' : '') : 'Off course: tap where your ball is before each later shot.'}</p>`;
     })()}
+    ${(() => {
+      const holes = mapHoles(r), m = holes.includes(n) ? n : holes.filter(i => i < n).pop();
+      return m ? `<button class="chip mapbtn" data-shotmap="${m}">${m === n ? 'See shots on map' : `See hole ${m} shots on map`}</button>` : '';
+    })()}
     <div class="foot"><span>Thru ${s.n}: <b>${s.strokes || 0}</b> (${d > 0 ? '+' : ''}${s.n ? d : 'E'}) · vs 90: <b>${s.n ? (vs90 > 0 ? '+' : '') + vs90 : '–'}</b></span>
       ${s.n >= 9 && !r.finishedAt ? `<button class="btn sm" id="finish">Finish</button>` : ''}<button class="btn ghost sm" id="cardBtn">Card</button></div>
     ${cur.hole.flags?.length ? `<p class="note">⚠ ${esc(cur.hole.flags.join('; '))}</p>` : ''}`;
@@ -996,6 +1073,7 @@ document.addEventListener('click', e => {
   if (t.id === 'cardBtn') return showCard(cur.r);
   if (t.id === 'logshot' && cur.r) return logShot();
   if (t.id === 'clubsok' && cur.r) { holeShots(cur.r, cur.n).forEach(x => { if (x.auto) x.clubSet = true; }); saveRound(cur.r); return drawPanel(); }
+  if (ds.shotmap && cur.r) return mapSheet(+ds.shotmap);
   if (ds.shot && cur.r) return shotSheet(+ds.shot);
   if (ds.setclub && cur.r) {
     const [k, id] = ds.setclub.split(':'), x = holeShots(cur.r, cur.n).find(y => y.n === +k), b = profile().bag.find(b => b.id === id);
