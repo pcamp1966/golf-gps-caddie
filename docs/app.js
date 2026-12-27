@@ -334,8 +334,10 @@ const fmtDate = d => d ? new Date(d + 'T12:00').toLocaleDateString('en-NZ', { da
 
 // Rounds tracked in the app get strokes gained worked out from their shots each time they are shown.
 function withSG(r) {
-  const c = COURSES[r.courseId]; if (!c || r.source === 'tangent' || r.tangent || r.sgN != null) return r;
-  return SG.enrich(r, c, c.tees.find(t => t.id === r.teeId) || c.tees[0], { dist, inPoly, nearLine, teePoint });
+  const c = COURSES[r.courseId]; if (!c || r.sgN != null || r.sgRebased) return r;
+  const tee = c.tees.find(t => t.id === r.teeId) || c.tees[0];
+  if (r.source === 'tangent' || r.tangent) return SG.rebase(r, tee);
+  return SG.enrich(r, c, tee, { dist, inPoly, nearLine, teePoint });
 }
 
 function roundStats(r) {
@@ -583,7 +585,7 @@ function reportHtml(r) {
     </div><div class="rcol">
       <div class="lcard o2"><h3>What cost you</h3><ul class="pts">${pts3(R.bad, 'x', '!') || '<li><p>No clear leaks. Nice round.</p></li>'}</ul></div>
       <div class="lcard o4"><h3>Compared with your usual</h3><p class="sub">${u ? `Average of your last ${R.priorN} rounds, over ${s.n} holes` : 'Shows once you have 3 earlier rounds'}</p>
-        ${sg ? `<div class="sgc vs">${CATS.map(([k, l]) => { const v = sg[k], w = Math.abs(v) / max * 50, t = u?.sg?.[k]; return `<div class="sgr"><span>${l}</span><div class="track"><i class="${pn(v)}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i>${t != null ? `<em style="left:${50 + t / max * 50}%" title="Usual ${sgn(t)}"></em>` : ''}</div><b class="${pn(v)}">${sgn(v)}</b></div>`; }).join('')}</div><p class="note">Strokes gained vs a 20 handicap${s.sgN < s.n ? `, from the ${s.sgN} of ${s.n} holes with shots logged` : ''}.${u?.sg ? ' The dark line is your usual.' : ''}</p>` : ''}
+        ${sg ? `<div class="sgc vs">${CATS.map(([k, l]) => { const v = sg[k], w = Math.abs(v) / max * 50, t = u?.sg?.[k]; return `<div class="sgr"><span>${l}</span><div class="track"><i class="${pn(v)}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w}%"></i>${t != null ? `<em style="left:${50 + t / max * 50}%" title="Usual ${sgn(t)}"></em>` : ''}</div><b class="${pn(v)}">${sgn(v)}</b></div>`; }).join('')}</div><p class="note">Strokes gained vs a 20 handicap${s.sgN < s.n ? `, from the ${s.sgN} of ${s.n} holes with shots logged` : ''}.${r.sgRebased ? ` On Tangent's current putting benchmark; Tangent first showed putting ${sgn(r.sgRebased.putting)}.` : ''}${u?.sg ? ' The dark line is your usual.' : ''}</p>` : ''}
         <table class="shots"><tr><th></th><th>This round</th><th>Usual</th></tr>
           ${row('To par', (s.toPar > 0 ? '+' : '') + s.toPar, u && (u.toPar > 0 ? '+' : '') + u.toPar.toFixed(1))}
           ${s.puttHoles ? row('Putts', s.putts, u?.putts.toFixed(1)) + row('3-putts', s.three, u?.three.toFixed(1)) : ''}
