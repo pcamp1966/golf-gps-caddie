@@ -103,6 +103,8 @@ const autoOn = () => localStorage.getItem('caddie:auto') !== 'off';
 const awakeOn = () => localStorage.getItem('caddie:awake') !== 'off';
 const STOP_R = 10, LEAVE_R = 22, STOP_S = 15;
 let stopSt = null;
+let here = null;   // where the player is now, and since when: tells walking from standing at the next ball
+const settled = () => !here || (here.t - here.t0) / 1000 >= 8;
 const greened = new Set(), stay = new Set();   // holes whose green was reached; holes the player went back to
 const holeKey = (r, n) => r.id + ':' + n;
 function inPoly(p, poly) {
@@ -134,6 +136,7 @@ function autoTrack(p, acc, t) {
     const hs = holeShots(r, n), last = hs[hs.length - 1];
     if (last && last.endLat == null) { endShot(last, hole.green.middle, true); saveRound(r); drawPanel(); }
   }
+  if (!here || dist(p, here.c) > 6) here = { c: p, t0: t, t }; else here.t = t;
   if (!stopSt) { stopSt = { c: p, t0: t, t, k: 1 }; return; }
   const d = dist(p, stopSt.c);
   if (d <= STOP_R) {
@@ -1022,11 +1025,33 @@ function logShot() {
   const hs = r.shots.filter(x => x.hole === n && x.source === 'caddie').sort((a, b) => a.n - b.n);
   const start = cur.near && gpsFresh() ? me : cur.tap || (hs.length ? null : cur.teeP);
   if (!start) return note(cur.near ? 'GPS is catching up. Wait a moment, or tap the map where your ball is.' : 'Tap the map where your ball is, then log the shot.');
-  const prev = hs[hs.length - 1];
+  if (start === me && autoOn()) {
+    const picked = cur.club;
+    // Already walking off a stop that auto has not turned into a shot yet: spot it now, so it can't turn up again later.
+    if (stopSt && (stopSt.t - stopSt.t0) / 1000 >= STOP_S && dist(me, stopSt.c) > STOP_R) {
+      const c = stopSt.c; stopSt = here ? { ...here, k: 1 } : null;
+      cur.club = null; autoShot(c); cur.club = picked;
+    }
+    // Tapped on the walk after a shot auto already spotted: count that one instead of adding a second.
+    const all = holeShots(r, n), last = all[all.length - 1], d = last ? dist([last.lat, last.lon], me) : 0;
+    if (last?.auto && last.ok === false && d > STOP_R && d <= 60 && !settled()) {
+      const at = me;
+      last.ok = true;
+      if (picked) { last.club = club.id; last.clubName = club.name; last.clubSet = true; }
+      raiseScore(r, n);
+      cur.club = null; cur.tap = null;
+      saveRound(r); drawHole(); drawPanel();
+      return toast(`Shot ${last.n} counted`, 'Hit from here too', () => { if (cur.r?.id === r.id && cur.n === n) addShot(club, at, true); });
+    }
+  }
+  addShot(club, start, start === me);
+}
+function addShot(club, start, gps) {
+  const { r, n, hole } = cur, hs = holeShots(r, n), prev = hs[hs.length - 1];
   if (prev) endShot(prev, start);
   const w = getWind(cur.c);
   r.shots.push({ source: 'caddie', clubSet: true, hole: n, n: hs.length + 1, club: club.id, clubName: club.name, lat: +start[0].toFixed(6), lon: +start[1].toFixed(6),
-    at: new Date().toISOString(), gps: start === me, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
+    at: new Date().toISOString(), gps, lie: hs.length ? null : 'Tee', toPinYd: Math.round(dist(start, hole.green.middle) * 1.09361),
     wind: w ? { kmh: w.kmh, dir: w.dir, gust: w.gust } : null, penalties: 0, putt: null });
   raiseScore(r, n);
   cur.club = null; cur.tap = null;
