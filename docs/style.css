@@ -331,3 +331,26 @@ body.light .toggles{gap:10px}
 #toast button{min-height:44px;padding:0 14px;border-radius:11px;background:var(--acc);color:#1b1500;font-weight:700}
 #sheet .close{position:sticky;top:0;z-index:2}
 #toast{z-index:15}
+/* large, high-contrast score entry for reading outdoors */
+.hole .panel{--mute:#34433b}
+.hole .step{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;grid-template-areas:"less label more" "less value more";align-items:center;padding:4px}
+.hole .step>div{display:contents}
+.hole .step label{grid-area:label;width:auto;padding:0;text-align:center;font-size:18px;line-height:1.1;color:var(--ink)}
+.hole .step .v{grid-area:value;min-width:0;font-size:46px;line-height:1}
+.hole .step button{grid-area:less;width:56px;height:68px;font-size:34px}
+.hole .step button:last-child{grid-area:more}
+.hole .chip{min-height:44px;font-size:17px;font-weight:600}
+.hole .logrow select,.hole .logrow .btn{min-height:50px;font-size:18px}
+.hole .panel .note{font-size:15px;line-height:1.35}
+.foot{font-size:17px;line-height:1.25}
+.btn.sm{min-height:44px;font-size:16px}
+.clubgrid .chip{min-height:50px;font-size:18px;font-weight:600}
+@media(max-width:380px){
+  .hole .step .v{font-size:40px}.hole .step label{font-size:16px}
+  .hole .step{grid-template-columns:48px minmax(0,1fr) 48px}
+  .hole .step button{width:48px}
+  .hole .chip{padding:4px 8px;font-size:15.5px}
+}
+/* short phones: keep a usable map and let the page scroll */
+@media(max-width:899px){.hole{height:auto;min-height:calc(100dvh - 72px - var(--safe-t));grid-template-rows:auto minmax(260px,1fr) auto}.hole .map svg{position:absolute;inset:0}}
+@media(min-width:900px){.hole{grid-template-columns:minmax(0,1fr) 410px}}
