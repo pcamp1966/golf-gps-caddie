@@ -92,10 +92,20 @@ const Store = (() => {
     const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
     if (error) throw error;
   }
+  // Password sign-in needs no email, so it works in the installed iPhone app, where email links open Safari instead.
+  async function signInPassword(email, password) {
+    if (!sb) throw new Error('Sync is not configured');
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+  }
+  async function setPassword(password) {
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) throw error;
+  }
   async function signOut() { if (sb) await sb.auth.signOut(); }
 
   return {
-    get, put, list, remove, init, sync, signIn, verify, signOut,
+    get, put, list, remove, init, sync, signIn, verify, signInPassword, setPassword, signOut,
     merge: (prefix, fn) => { mergers[prefix] = fn; },
     on: f => (subs.add(f), () => subs.delete(f)),
     unsent: prefix => Object.entries(docs).filter(([p, d]) => p.startsWith(prefix) && d.dirty && !d.deleted).length,

@@ -1193,15 +1193,21 @@ function showCard(r, done) {
     ${!r.finishedAt ? `<button class="discard" id="discard">Discard this round</button>` : ''}`);
 }
 
-let settingsSub = null, settingsT = null, bagMsg = '';
+let settingsSub = null, settingsT = null, bagMsg = '', pwMsg = '';
 function showSettings() {
   const p = profile();
   const syncHtml = !Store.configured
     ? `<p class="note">Cross-device sync isn't switched on yet; data is saved on this device.</p>`
     : Store.user
-      ? `<p>Signed in as <b>${esc(Store.user.email)}</b> · ${esc(Store.status)}${Store.lastSync ? ` · last synced ${Store.lastSync.toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' })}` : ''}</p><button class="btn ghost" id="signout">Sign out</button> <button class="btn ghost" id="syncnow">Sync now</button>`
-      : `<div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com"></div>
-         <button class="btn" id="sendcode">Email me a sign-in code</button>
+      ? `<p>Signed in as <b>${esc(Store.user.email)}</b> · ${esc(Store.status)}${Store.lastSync ? ` · last synced ${Store.lastSync.toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' })}` : ''}</p><button class="btn ghost" id="signout">Sign out</button> <button class="btn ghost" id="syncnow">Sync now</button>
+         <form id="pwset" style="margin-top:14px"><input type="email" autocomplete="username" value="${esc(Store.user.email)}" readonly hidden>
+         <div class="field"><label for="newpw">Password for your other devices</label><input id="newpw" type="password" autocomplete="new-password" minlength="8" required></div>
+         <button class="btn ghost">Save password</button><p class="note" id="authmsg">${esc(pwMsg || 'Set one here, then sign in on your phone with your email and this password.')}</p></form>`
+      : `<form id="pwin"><div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" placeholder="you@example.com" required></div>
+         <div class="field" style="margin-top:10px"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+         <button class="btn">Sign in</button></form>
+         <p class="note">No password yet? Sign in by email on your computer first, then set one there under Settings.</p>
+         <button class="btn ghost" id="sendcode">Email me a sign-in link</button>
          <div id="codebox" hidden><div class="field" style="margin-top:10px"><label for="code">Code from email</label><input id="code" inputmode="numeric" autocomplete="one-time-code"></div><button class="btn" id="verify">Sign in</button></div>
          <p class="note" id="authmsg"></p>`;
   sheet(`<button class="icon close" aria-label="Close">×</button><h2 id="settingsH">Settings</h2>
@@ -1247,8 +1253,10 @@ function showSettings() {
     settingsT = setTimeout(() => { if ($('#sheet').hidden || !$('#settingsH')) return; const sc = $('#sheet .s').scrollTop; showSettings(); $('#sheet .s').scrollTop = sc; }, 200);
   });
   const msg = t => { const m = $('#authmsg'); if (m) m.textContent = t; };
-  $('#sendcode')?.addEventListener('click', async () => { try { await Store.signIn($('#em').value.trim()); $('#codebox').hidden = false; msg('Check your email for the code (or tap the link on this device).'); } catch (e) { msg(e.message); } });
+  $('#sendcode')?.addEventListener('click', async () => { try { await Store.signIn($('#em').value.trim()); $('#codebox').hidden = false; msg('Check your email and tap the link. It signs in the browser it opens in, not an app on your home screen. If the email shows a code, you can type it here instead.'); } catch (e) { msg(e.message); } });
   $('#verify')?.addEventListener('click', async () => { try { await Store.verify($('#em').value.trim(), $('#code').value.trim()); showSettings(); } catch (e) { msg(e.message); } });
+  $('#pwin')?.addEventListener('submit', async e => { e.preventDefault(); msg('Signing in…'); try { await Store.signInPassword($('#em').value.trim(), $('#pw').value); document.activeElement?.blur(); showSettings(); } catch (err) { msg(err.message); } });
+  $('#pwset')?.addEventListener('submit', async e => { e.preventDefault(); msg('Saving…'); try { await Store.setPassword($('#newpw').value); $('#newpw').value = ''; document.activeElement?.blur(); msg(pwMsg = 'Password saved. Use it with this email on your phone.'); setTimeout(() => { pwMsg = ''; }, 30000); } catch (err) { msg(err.message); } });
   $('#signout')?.addEventListener('click', async () => { await Store.signOut(); showSettings(); });
   $('#syncnow')?.addEventListener('click', () => Store.sync());
   // Re-stamp the bag as newer than any edit this device has seen, so it wins on every device, whatever older edit times say.
