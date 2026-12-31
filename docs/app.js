@@ -277,6 +277,20 @@ function roundSummary(r) {
   return { c, tee, strokes, par, n };
 }
 
+const openRounds = () => Store.list('rounds/').filter(r => !r.finishedAt && r.source !== 'tangent')
+  .sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''));
+function continueBtn(r) {
+  const s = roundSummary(r);
+  return s ? `<button class="banner" data-go="#/play/${esc(r.id)}/${r.currentHole || 1}"><b>Continue round</b> ${esc(s.c.short)} · thru ${s.n} · ${s.strokes ? (s.strokes - s.par >= 0 ? '+' : '') + (s.strokes - s.par) : 'E'}<span>›</span></button>` : '';
+}
+// Rounds that exist only on this device. Quiet while a sync is running or signed in and up to date.
+function syncNote() {
+  const n = Store.configured ? Store.unsent('rounds/') : 0, st = Store.status;
+  if (!n || (Store.user && st !== 'sync-error')) return '';
+  const what = `${n} round${n === 1 ? ' is' : 's are'} only on this device.`;
+  return `<button class="syncnote" data-act="settings">${what} ${Store.user ? 'The last sync failed. Tap to check.' : 'Tap to sign in and sync.'}</button>`;
+}
+
 function renderHome() {
   $('#title').textContent = 'Caddie';
   const p = profile();
@@ -285,14 +299,14 @@ function renderHome() {
   const teeId = pk.tee?.[cid] || c.tees[Math.min(1, c.tees.length - 1)].id;
   const t = c.tees.find(x => x.id === teeId) || c.tees[0];
   const tot = t.m.reduce((a, b) => a + b, 0), par = t.par.reduce((a, b) => a + b, 0);
-  const active = Store.list('rounds/').filter(r => !r.finishedAt && r.source !== 'tangent').sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''))[0];
+  const active = openRounds();
   const mine = allRounds().filter(x => x.s.complete && x.r.courseId === cid);
   const best = mine.length ? Math.min(...mine.filter(x => x.s.n === 18).map(x => x.s.gross)) : null;
   const avg = mine.length ? mine.reduce((a, x) => a + x.s.gross, 0) / mine.reduce((a, x) => a + x.s.n, 0) * 18 : null;
   const holeRow = (lbl, f, tot) => `<tr><td>${lbl}</td>${[0, 9].map(o => [...Array(9)].map((_, i) => `<td>${f(o + i)}</td>`).join('') + `<td class="sub">${tot ? tot(o) : ''}</td>`).join('')}<td class="sub">${tot ? tot(0) + tot(9) : ''}</td></tr>`;
   const sum = (arr, o) => arr.slice(o, o + 9).reduce((a, b) => a + b, 0);
   $('#view').innerHTML = `<div class="page">
-    ${active ? (() => { const s = roundSummary(active); return s ? `<button class="banner" data-go="#/play/${esc(active.id)}/${active.currentHole || 1}"><b>Continue round</b> ${esc(s.c.short)} · thru ${s.n} · ${s.strokes ? (s.strokes - s.par >= 0 ? '+' : '') + (s.strokes - s.par) : 'E'}<span>›</span></button>` : ''; })() : ''}
+    ${active.slice(0, 1).map(continueBtn).join('')}${syncNote()}
     <div class="phead"><h2>Play</h2><p class="lead">Pick a course and tee, then start your round.</p></div>
     <div class="picker">
       <div class="field"><label for="pcourse">Course</label><select id="pcourse">${ids.map(id => `<option value="${id}" ${id === cid ? 'selected' : ''}>${esc(COURSES[id].short)} · ${esc(COURSES[id].region)}</option>`).join('')}</select></div>
@@ -443,6 +457,7 @@ function renderRounds() {
   const { f, sel, list } = filtered(), A = aggregate(sel);
   $('#view').innerHTML = `<div class="page wide">
     <div class="phead row2"><h2>Rounds</h2>${filterBar(f)}</div>
+    ${syncNote()}${openRounds().filter(r => Object.values(r.holes || {}).some(h => h?.strokes)).slice(0, 3).map(continueBtn).join('')}
     ${A.rounds ? `<div class="tiles">
       ${tile('Avg score', A.score.toFixed(1), `per 18 · ${A.rounds} round${A.rounds > 1 ? 's' : ''}`)}
       ${tile('SG total', A.sg ? sgn(A.sg.total) : '–', 'per 18 vs 20 hcp', pn(A.sg?.total))}
@@ -1093,7 +1108,7 @@ document.addEventListener('click', e => {
   if (t.id === 'discard') { if (confirm('Discard this round? Scores entered so far will be deleted.')) { Store.remove('rounds/' + cur.r.id); cur.r = null; go('#/'); } return; }
   if (t.id === 'finish') { cur.r.finishedAt = new Date().toISOString(); saveRound(cur.r); toast('Round saved'); return go(`#/round/${cur.r.id}`); }
   if (t.id === 'back') return go(location.hash.startsWith('#/round/') ? '#/rounds' : '#/');
-  if (t.id === 'gear') return showSettings();
+  if (t.id === 'gear' || t.dataset.act === 'settings') return showSettings();
   if (t.classList.contains('close')) return closeSheet();
 });
 
