@@ -5,7 +5,9 @@ const Store = (() => {
   let docs = {};
   try { docs = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { docs = {}; }
   const subs = new Set(), mergers = {};
-  let sb = null, user = null, syncing = false, status = 'local', lastSync = null;
+  let sb = null, user = null, syncing = false, again = false, retry = null, status = 'local', lastSync = null;
+  const TIMEOUT = window.SYNC_TIMEOUT || 20000, RETRY = window.SYNC_RETRY || 15000;
+  const time = x => Date.parse(x) || 0;
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(docs)); } catch {} };
   const emit = () => subs.forEach(f => f());
@@ -44,10 +46,15 @@ const Store = (() => {
   }
 
   async function sync() {
-    if (!sb || !user || syncing || !navigator.onLine) return;
+    if (!sb || !user || !navigator.onLine) return;
+    // An edit made while a sync is running goes up in a follow-up sync.
+    if (syncing) { again = true; return; }
+    clearTimeout(retry); again = false;
+    // A request cut off by the phone locking can hang for good, so give up and retry.
+    const abort = new AbortController(), limit = setTimeout(() => abort.abort(), TIMEOUT);
     syncing = true; setStatus('syncing');
     try {
-      const { data: rows, error } = await sb.from('golf_docs').select('path,data,deleted,updated_at');
+      const { data: rows, error } = await sb.from('golf_docs').select('path,data,deleted,updated_at').abortSignal(abort.signal);
       if (error) throw error;
       for (const r of rows) {
         const l = docs[r.path], m = mergers[r.path.split('/')[0]];
@@ -56,20 +63,24 @@ const Store = (() => {
           docs[r.path] = dirty ? { data, updatedAt: new Date().toISOString(), dirty } : { data: r.data, updatedAt: r.updated_at, dirty: false };
           continue;
         }
-        if (!l || (!l.dirty && l.updatedAt !== r.updated_at) || (l.dirty && r.updated_at > l.updatedAt)) {
+        // Never let an older cloud copy replace a newer one here, even if ours was marked as sent.
+        if (l && !l.dirty && time(l.updatedAt) > time(r.updated_at)) { l.dirty = true; continue; }
+        if (!l || (!l.dirty && l.updatedAt !== r.updated_at) || (l.dirty && time(r.updated_at) > time(l.updatedAt))) {
           docs[r.path] = { data: r.data, deleted: r.deleted, updatedAt: r.updated_at, dirty: false };
         }
       }
-      const up = Object.entries(docs).filter(([, d]) => d.dirty)
+      const sent = Object.entries(docs).filter(([, d]) => d.dirty);
+      const up = sent
         .map(([path, d]) => ({ user_id: user.id, path, data: d.data, deleted: !!d.deleted, updated_at: d.updatedAt }));
       if (up.length) {
-        const { error: e2 } = await sb.from('golf_docs').upsert(up, { onConflict: 'user_id,path' });
+        const { error: e2 } = await sb.from('golf_docs').upsert(up, { onConflict: 'user_id,path' }).abortSignal(abort.signal);
         if (e2) throw e2;
-        up.forEach(u => { docs[u.path].dirty = false; });
+        // Only the exact copies sent are clean; a doc edited meanwhile is a new object and stays dirty.
+        sent.forEach(([, d]) => { d.dirty = false; });
       }
       save(); lastSync = new Date(); setStatus('synced');
-    } catch (e) { console.warn('sync failed', e); setStatus('sync-error'); }
-    finally { syncing = false; emit(); }
+    } catch (e) { console.warn('sync failed', e); setStatus('sync-error'); retry = setTimeout(sync, RETRY); }
+    finally { clearTimeout(limit); syncing = false; emit(); if (again) pushSoon(); }
   }
 
   async function signIn(email) {
@@ -87,6 +98,7 @@ const Store = (() => {
     get, put, list, remove, init, sync, signIn, verify, signOut,
     merge: (prefix, fn) => { mergers[prefix] = fn; },
     on: f => (subs.add(f), () => subs.delete(f)),
+    unsent: prefix => Object.entries(docs).filter(([p, d]) => p.startsWith(prefix) && d.dirty && !d.deleted).length,
     get status() { return status; }, get lastSync() { return lastSync; }, get user() { return user; }, get configured() { return !!sb; },
   };
 })();
